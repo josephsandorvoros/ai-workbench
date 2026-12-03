@@ -153,6 +153,27 @@ class HermesLiveHubTests(unittest.TestCase):
         dispatch = next(f for f in fake.requests if f["method"] == "command.dispatch")
         self.assertEqual(dispatch["params"], {"session_id": "rt-1", "name": "frontend-design", "arg": "fix it"})
 
+    def test_subagent_events_are_forwarded_only_for_the_current_session(self):
+        fake = FakeHermes()
+        hub = self.hub(fake)
+        hub.open("chat-1")
+        payload = {"subagent_id": "agent-1", "goal": "Check tests", "task_index": 0}
+        fake.push_event("subagent.start", payload)
+        fake.push_event("subagent.thinking", {**payload, "text": "private reasoning"})
+        fake.push_event("subagent.tool", {**payload, "tool_name": "terminal"})
+        fake.push_event("subagent.complete", {**payload, "status": "completed"})
+        fake.push_event("subagent.start", {"subagent_id": "foreign"}, sid="rt-2")
+        fake.push_event("subagent.start", {"subagent_id": "unscoped"}, sid="")
+        fake.push_event("message.complete")
+        events = []
+        deadline = time.time() + 2
+        while time.time() < deadline and not any(event["type"] == "message.complete" for event in events):
+            events += hub.events("chat-1", events[-1]["seq"] if events else 0, 0.5)["events"]
+        self.assertEqual([event["type"] for event in events],
+                         ["subagent.start", "subagent.thinking", "subagent.tool", "subagent.complete", "message.complete"])
+        self.assertNotIn("text", events[1]["payload"])
+        self.assertEqual(events[2]["payload"]["tool_name"], "terminal")
+
     def test_approval_requests_surface_as_events_and_answers_go_back(self):
         fake = FakeHermes()
         hub = self.hub(fake)

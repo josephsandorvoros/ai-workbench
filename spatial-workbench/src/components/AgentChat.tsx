@@ -33,6 +33,8 @@ import { LOCAL_VISUAL_TOOLS } from "../agent/boardTools";
 import { executeTool } from "../agent/toolExecutor";
 import { compatClient } from "../api/compatClient";
 import { followHermesTurn, hermesLive } from "../api/hermesLiveClient";
+import type { HermesActivity } from "../agent/hermesActivity";
+import { applyHermesEvent, emptyHermesTurn, type HermesLiveSubagent } from "../agent/hermesLiveEvents";
 import { fetchSpeechVoices, synthesizeSpeech, transcribeSpeech } from "../api/speechClient";
 import { MAX_SPEECH_RECORDING_BYTES, MAX_SPEECH_RECORDING_MS, recordingMimeType, textForSpeech, type SpeechVoice } from "../agent/speech";
 import { browserRecognitionConstructor, browserSpeechChunks, startBrowserDictation } from "../agent/browserSpeech";
@@ -141,6 +143,7 @@ interface AgentChatProps {
   /** Optional override for the provider label (defaults to the live shared provider). */
   labelOverride?: string;
   onActiveSessionChange?: (id: string) => void;
+  onHermesActivityChange?: (activity: HermesActivity) => void;
   canvasContext?: ActiveCanvasContext | null;
   canvasNotice?: string;
   canvasSyncError?: string;
@@ -329,7 +332,7 @@ function handleSlashCommand(
   }
 }
 
-export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext = null, canvasNotice, canvasSyncError, onOpenCanvasItem }: AgentChatProps) {
+export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasSyncError, onOpenCanvasItem }: AgentChatProps) {
   const providerConfig = useAgentProvider();
   const isGatewayProvider = providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw";
   const [savedSessions, setSavedSessions] = useState<SavedChatSession[]>(loadSavedChatSessions);
@@ -377,6 +380,57 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
   const [speechAudio, setSpeechAudio] = useState<{ messageId: string; voice: string; blob: Blob } | null>(null);
   const [playingSpeechMessageId, setPlayingSpeechMessageId] = useState<string | null>(null);
   const [reasoningText, setReasoningText] = useState("");
+  const [liveActivity, setLiveActivity] = useState<(HermesActivity & { chatId: string }) | null>(null);
+  const [subagentActivity, setSubagentActivity] = useState<{
+    chatId: string; agents: HermesLiveSubagent[]; lastEventAt: number | null; error: string; notice: string;
+  } | null>(null);
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    if (!isGatewayProvider || providerConfig.kind !== "api" || (!hasMessages && !isThinking)) return;
+    const controller = new AbortController();
+    const chatId = activeSessionId;
+    let cursor = 0;
+    let turn = emptyHermesTurn();
+    let lastEventAt: number | null = null;
+    let warning = "";
+    async function watch() {
+      try {
+        let initial = true;
+        do {
+          const batch = await hermesLive.events(chatId, cursor, initial ? 0 : 25, controller.signal);
+          initial = false;
+          cursor = batch.cursor;
+          const events = batch.events.filter((event) => event.type.startsWith("subagent."));
+          for (const event of events) turn = applyHermesEvent(turn, event);
+          if (events.length) lastEventAt = Date.now();
+          if (batch.truncated) warning = "Older subagent activity may no longer be available.";
+          const error = batch.closed ? "Connection to Hermes closed; subagent activity may be out of date." : "";
+          setSubagentActivity({ chatId, agents: turn.subagents, lastEventAt, error, notice: warning });
+          if (batch.closed) return;
+        } while (isThinking || turn.subagents.some((agent) => agent.status === "queued" || agent.status === "running"));
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setSubagentActivity({ chatId, agents: turn.subagents, lastEventAt, error: `Subagent activity unavailable: ${String(error)}`, notice: warning });
+        }
+      }
+    }
+    void watch();
+    return () => controller.abort();
+  }, [activeSessionId, isGatewayProvider, providerConfig.kind, hasMessages, isThinking]);
+  useEffect(() => {
+    const current = isGatewayProvider && liveActivity?.chatId === activeSessionId ? liveActivity : null;
+    const subagents = isGatewayProvider && subagentActivity?.chatId === activeSessionId ? subagentActivity : null;
+    const turn = current?.turn ?? (subagents?.agents.length ? emptyHermesTurn() : null);
+    onHermesActivityChange?.({
+      enabled: isGatewayProvider && providerConfig.kind === "api",
+      running: isGatewayProvider && isThinking,
+      startedAt: current?.startedAt ?? null,
+      lastEventAt: Math.max(current?.lastEventAt ?? 0, subagents?.lastEventAt ?? 0) || null,
+      turn: turn && subagents ? { ...turn, subagents: subagents.agents } : turn,
+      error: current?.error || subagents?.error || "",
+      notice: subagents?.notice || "",
+    });
+  }, [activeSessionId, isGatewayProvider, providerConfig.kind, isThinking, liveActivity, subagentActivity, onHermesActivityChange]);
   const [steerInput, setSteerInput] = useState("");
   const [steerBusy, setSteerBusy] = useState(false);
   const [steerMessage, setSteerMessage] = useState<string | null>(null);
@@ -1263,6 +1317,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
   }
 
   async function watchLiveHermesTurn(chatId: string, run: ActiveHermesRun, signal: AbortSignal) {
+    setLiveActivity({ chatId, enabled: true, running: true, startedAt: Date.now(), lastEventAt: null, turn: null, error: "" });
     setMessages((current) => {
       const next = [...current];
       if (!next.some((message) => message.id === run.userId)) next.push({ id: run.userId, role: "user", content: run.userText, timestamp: Date.now() });
@@ -1272,7 +1327,15 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
     setReasoningText("Hermes is working...");
     const decided = new Map<string, "done" | "denied">();
     const config = providerConfig;
-    const turn = await followHermesTurn(chatId, Number(run.runId.slice(5)) || 0, (current) => {
+    const turn = await followHermesTurn(chatId, Number(run.runId.slice(5)) || 0, (current, hasEvents) => {
+      setLiveActivity((previous) => previous?.chatId === chatId ? {
+        ...previous,
+        lastEventAt: hasEvents ? Date.now() : previous.lastEventAt,
+        turn: {
+          ...current,
+          approvals: config.agentMode === "ask" ? current.approvals.filter((approval) => !decided.has(approval.id)) : [],
+        },
+      } : previous);
       const toolCalls: ToolCallRecord[] = [
         ...current.tools.map((tool) => ({
           id: tool.id,
@@ -1312,6 +1375,10 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
         if (decided.has(approval.id) || pendingApprovals.current.has(approval.id)) continue;
         void askToolApproval(approval.id, config).then((approved) => {
           decided.set(approval.id, approved ? "done" : "denied");
+          setLiveActivity((previous) => previous?.chatId === chatId && previous.turn ? {
+            ...previous,
+            turn: { ...previous.turn, approvals: previous.turn.approvals.filter((item) => item.id !== approval.id) },
+          } : previous);
           return hermesLive.respond(chatId, approval.id, approved ? "once" : "deny");
         }).catch(() => undefined);
       }
@@ -1375,6 +1442,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
     void watchHermesRun(client, activeSessionId, run, controller.signal)
       .catch((error) => {
         if (controller.signal.aborted) return;
+        setLiveActivity((previous) => previous?.chatId === activeSessionId ? { ...previous, error: String(error) } : previous);
         if (/failed with (400|401|403|404|410)/.test(String(error))) {
           saveActiveHermesRun(activeSessionId, null);
           setSteerMessage(null);
@@ -1483,6 +1551,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
       setInput("");
       setFollowUps([]);
       setIsThinking(true);
+      setLiveActivity(null);
       setReasoningText(`Running ${gatewayCommand.split(/\s/, 1)[0]} in Hermes...`);
       const reply = (content: string) => {
         const timestamp = Date.now();
@@ -1573,6 +1642,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
     setLastTurnInputTokens(null);
     setGatewayContext(null);
     setIsThinking(true);
+    setLiveActivity(null);
     setReasoningText("");
     setSteerMessage(null);
     stopRequestedRef.current = false;
@@ -1799,6 +1869,15 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
       const aborted =
         signal.aborted || (error instanceof DOMException && error.name === "AbortError");
       const message = error instanceof Error ? error.message : String(error);
+      if (isGatewayProvider && !aborted) {
+        setLiveActivity((previous) => ({
+          chatId: activeSessionId, enabled: true, running: false,
+          startedAt: previous?.chatId === activeSessionId ? previous.startedAt : null,
+          lastEventAt: previous?.chatId === activeSessionId ? previous.lastEventAt : null,
+          turn: previous?.chatId === activeSessionId ? previous.turn : null,
+          error: message,
+        }));
+      }
       const errorContent = aborted
         ? "⏹ Stopped by user."
         : `⚠ Agent error: ${message}`;

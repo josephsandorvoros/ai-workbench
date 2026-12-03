@@ -33,6 +33,8 @@ The chat mode selector offers **Plan**, **Ask**, and **Auto**. With **Hermes Gat
 
 With **Hermes Gateway**, each chat keeps one live Hermes session, like a Discord channel: slash commands (`/model`, `/usage`, `/compress`, `/<skill-name>`, ...) and messages reach the same agent. `/new`, `/clear`, `/stop`, and `/provider` stay Workbench commands. A chat's agent closes after 30 idle minutes and is rebuilt from history on the next message; reloading the page mid-turn picks the turn back up.
 
+On desktop, **Hermes** at the bottom of the left rail opens live activity for the current chat: recent tool calls, subagents, approvals, connection status, elapsed time, and context usage when reported. Subagent goals, models, progress, and results appear when Hermes provides them, including after the parent response ends. The panel can restore events still held by the live connection after a refresh; older events may no longer be available. The event timer shows when Workbench last received an event, not what the model is doing internally.
+
 The context meter estimates conversation size. When supported, older turns are summarized before sending as the conversation approaches the model's context limit; the visible transcript is retained. Estimates are not exact token accounting.
 
 ## Mobile chat and voice

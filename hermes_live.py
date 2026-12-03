@@ -33,12 +33,14 @@ _MAX_EVENTS = 4000
 _SESSION_NOT_FOUND = 4007
 _USE_COMMAND_DISPATCH = 4018
 _APPROVAL_CHOICES = {"once", "session", "always", "deny"}
-# Hermes events the Workbench renders; everything else (skins, pets, subagent rows, ...) is dropped.
+# Hermes events the Workbench renders; everything else (skins, pets, ...) is dropped.
 _FORWARDED_EVENTS = {
     "message.start", "message.delta", "message.interim", "message.complete",
     "reasoning.delta", "reasoning.available", "thinking.delta",
     "tool.start", "tool.complete", "tool.generating",
     "status.update", "session.usage", "session.info", "session.title", "error", "request.cancel",
+    "subagent.spawn_requested", "subagent.start", "subagent.progress",
+    "subagent.thinking", "subagent.tool", "subagent.complete",
 }
 
 
@@ -186,10 +188,14 @@ class LiveChat:
             params = frame.get("params") or {}
             event_type = str(params.get("type") or "")
             sid = str(params.get("session_id") or "")
+            if event_type.startswith("subagent.") and (not sid or sid != self.session_id):
+                return
             if event_type not in _FORWARDED_EVENTS or (sid and self.session_id and sid != self.session_id
                                                        and event_type != "session.title"):
                 return
             payload = params.get("payload") if isinstance(params.get("payload"), dict) else {}
+            if event_type == "subagent.thinking":
+                payload = {key: value for key, value in payload.items() if key != "text"}
             if event_type == "message.start":
                 self.running = True
             elif event_type == "message.complete":

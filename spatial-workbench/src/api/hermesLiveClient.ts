@@ -56,12 +56,12 @@ export const hermesLive = {
 
 /**
  * Follow one turn from `after` until Hermes reports message.complete (or the connection drops).
- * `onTurn` receives the accumulated turn after every batch of events.
+ * `onTurn` receives the accumulated turn and whether the batch contained events.
  */
 export async function followHermesTurn(
   chatId: string,
   after: number,
-  onTurn: (turn: HermesLiveTurn) => void,
+  onTurn: (turn: HermesLiveTurn, hasEvents: boolean) => void,
   signal: AbortSignal,
 ): Promise<HermesLiveTurn> {
   let turn = emptyHermesTurn();
@@ -77,7 +77,7 @@ export async function followHermesTurn(
       if (signal.aborted) throw error;
       failures += 1;
       if (failures > 20) throw error;
-      onTurn({ ...turn, status: "Reconnecting to Hermes…" });
+      onTurn({ ...turn, status: "Reconnecting to Hermes…" }, false);
       await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 3000));
       continue;
     }
@@ -86,7 +86,7 @@ export async function followHermesTurn(
     if (!turn.done && (batch.truncated || (batch.closed && batch.events.length === 0))) {
       turn = { ...turn, done: true, outcome: "lost", error: turn.error || "Lost track of this Hermes turn." };
     }
-    onTurn(turn);
+    onTurn(turn, batch.events.length > 0);
   }
   return turn;
 }

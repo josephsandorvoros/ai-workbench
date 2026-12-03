@@ -8,6 +8,8 @@ import { WikiWorkbench } from "./components/WikiWorkbench";
 import { AgentWorkbench } from "./components/AgentWorkbench";
 import { SessionsWorkbench } from "./components/SessionsWorkbench";
 import { AgentChat } from "./components/AgentChat";
+import { HermesActivity } from "./components/HermesActivity";
+import type { HermesActivity as HermesActivityState } from "./agent/hermesActivity";
 import { DocumentCanvas } from "./components/DocumentCanvas";
 import type { ActiveCanvasContext } from "./agent/activeCanvasContext";
 import { CANVAS_ITEM_CREATED_EVENT } from "./agent/chatSessions";
@@ -270,6 +272,9 @@ export function App() {
   const [canvasExpanded, setCanvasExpanded] = useState(false);
   const [canvasHeaderSlot, setCanvasHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [hermesActivity, setHermesActivity] = useState<HermesActivityState>({
+    enabled: false, running: false, startedAt: null, lastEventAt: null, turn: null, error: "",
+  });
   const [documentContext, setDocumentContext] = useState<ActiveCanvasContext>({ space: "Documents" });
   const [projectContext, setProjectContext] = useState<ActiveCanvasContext>({ space: "Projects" });
   const [wikiContext, setWikiContext] = useState<ActiveCanvasContext>({ space: "Wiki" });
@@ -708,11 +713,11 @@ export function App() {
               </button>
             </div>
           ))}
-          <p className="activity-footer">Your models.<br />Your rules.</p>
+          <HermesActivity activity={hermesActivity} />
         </nav>}
 
         <section className="conversation-stage" aria-label="Conversation">
-          <AgentChat onActiveSessionChange={setActiveChatId} canvasSyncError={canvasSyncError} canvasNotice={canvasItemNotice && createdCanvasItem?.chat_id === activeChatId ? createdCanvasItem.title : undefined} onOpenCanvasItem={() => {
+          <AgentChat onActiveSessionChange={setActiveChatId} onHermesActivityChange={setHermesActivity} canvasSyncError={canvasSyncError} canvasNotice={canvasItemNotice && createdCanvasItem?.chat_id === activeChatId ? createdCanvasItem.title : undefined} onOpenCanvasItem={() => {
             setOpenCreatedRequest((current) => current + 1);
             selectWorkspaceTab("documents");
           }} canvasContext={!showCanvas ? null

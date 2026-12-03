@@ -42,6 +42,34 @@ describe("applyHermesEvent", () => {
     assert.equal(turn.tools[1].status, "error");
   });
 
+  it("tracks concurrent subagents and preserves terminal state against late progress", () => {
+    const turn = run([
+      ["subagent.start", { subagent_id: "one", goal: "Review code", model: "model-a" }],
+      ["subagent.start", { subagent_id: "two", goal: "Run tests" }],
+      ["subagent.tool", { subagent_id: "one", tool_name: "search_files", tool_count: 2 }],
+      ["subagent.progress", { subagent_id: "two", text: "Running tests" }],
+      ["subagent.complete", { subagent_id: "one", status: "failed", summary: "Tests failed", duration_seconds: 12.5 }],
+      ["subagent.progress", { subagent_id: "one", text: "late event" }],
+    ]);
+    assert.deepEqual(turn.subagents[0], {
+      id: "one", goal: "Review code", model: "model-a", status: "failed", activity: "search_files",
+      summary: "Tests failed", toolCount: 2, durationSeconds: 12.5,
+    });
+    assert.equal(turn.subagents[1].status, "running");
+    assert.equal(turn.subagents[1].activity, "Running tests");
+  });
+
+  it("tracks older identity fields and does not invent a successful outcome", () => {
+    const turn = run([
+      ["subagent.start", { goal: "Review", task_index: 0, delegation_id: "batch-a" }],
+      ["subagent.complete", { goal: "Review", task_index: 0, delegation_id: "batch-a" }],
+      ["subagent.start", { goal: "Review", task_index: 0, delegation_id: "batch-b" }],
+    ]);
+    assert.equal(turn.subagents.length, 2);
+    assert.equal(turn.subagents[0].status, "finished");
+    assert.equal(turn.subagents[1].status, "running");
+  });
+
   it("adds approvals and removes cancelled ones", () => {
     const pending = run([["approval.request", { id: "srq-1", command: "rm -rf x", choices: ["once", "deny"] }]]);
     assert.deepEqual(pending.approvals, [{ id: "srq-1", command: "rm -rf x", description: "", toolName: "terminal", choices: ["once", "deny"] }]);

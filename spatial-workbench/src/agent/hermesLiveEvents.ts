@@ -34,12 +34,24 @@ export interface HermesLiveUsage {
   estimated: boolean;
 }
 
+export interface HermesLiveSubagent {
+  id: string;
+  goal: string;
+  model: string;
+  status: "queued" | "running" | "completed" | "failed" | "interrupted" | "finished";
+  activity: string;
+  summary: string;
+  toolCount: number | null;
+  durationSeconds: number | null;
+}
+
 export interface HermesLiveTurn {
   text: string;
   reasoning: string;
   status: string;
   tools: HermesLiveTool[];
   approvals: HermesLiveApproval[];
+  subagents: HermesLiveSubagent[];
   usage: HermesLiveUsage | null;
   done: boolean;
   outcome: "complete" | "error" | "interrupted" | "lost" | null;
@@ -47,7 +59,7 @@ export interface HermesLiveTurn {
 }
 
 export function emptyHermesTurn(): HermesLiveTurn {
-  return { text: "", reasoning: "", status: "", tools: [], approvals: [], usage: null, done: false, outcome: null, error: "" };
+  return { text: "", reasoning: "", status: "", tools: [], approvals: [], subagents: [], usage: null, done: false, outcome: null, error: "" };
 }
 
 const MAX_TOOL_OUTPUT = 2000;
@@ -72,6 +84,42 @@ function stringify(value: unknown): string {
 
 function clip(text: string): string {
   return text.length > MAX_TOOL_OUTPUT ? `${text.slice(0, MAX_TOOL_OUTPUT)}\n… (truncated)` : text;
+}
+
+function subagentStatus(eventType: string, value: unknown): HermesLiveSubagent["status"] {
+  if (value === "completed") return "completed";
+  if (value === "failed" || value === "error" || value === "timeout") return "failed";
+  if (value === "interrupted" || value === "cancelled" || value === "canceled") return "interrupted";
+  if (eventType === "subagent.complete") return "finished";
+  return value === "queued" || eventType === "subagent.spawn_requested" ? "queued" : "running";
+}
+
+function updateSubagent(turn: HermesLiveTurn, eventType: string, payload: Record<string, unknown>): HermesLiveTurn {
+  const goal = str(payload.goal).trim();
+  const index = typeof payload.task_index === "number" && Number.isInteger(payload.task_index) ? payload.task_index : null;
+  const id = str(payload.subagent_id) || (goal && index !== null
+    ? `legacy:${str(payload.parent_id)}:${str(payload.delegation_id)}:${index}:${goal}`
+    : "");
+  if (!id) return turn;
+  const previous = turn.subagents.find((agent) => agent.id === id);
+  if (previous && !["queued", "running"].includes(previous.status) && eventType !== "subagent.complete") return turn;
+  const status = previous && !["queued", "running"].includes(previous.status)
+    ? previous.status : subagentStatus(eventType, payload.status);
+  const agent: HermesLiveSubagent = {
+    id,
+    goal: goal || previous?.goal || "Subagent",
+    model: str(payload.model) || previous?.model || "",
+    status,
+    activity: eventType === "subagent.tool"
+      ? str(payload.tool_name) || previous?.activity || ""
+      : eventType === "subagent.progress"
+        ? clip(str(payload.text)) || previous?.activity || ""
+        : previous?.activity || "",
+    summary: clip(str(payload.summary) || (eventType === "subagent.complete" ? str(payload.text) : "")) || previous?.summary || "",
+    toolCount: typeof payload.tool_count === "number" && Number.isFinite(payload.tool_count) ? payload.tool_count : previous?.toolCount ?? null,
+    durationSeconds: typeof payload.duration_seconds === "number" && Number.isFinite(payload.duration_seconds) ? payload.duration_seconds : previous?.durationSeconds ?? null,
+  };
+  return { ...turn, subagents: previous ? turn.subagents.map((item) => item.id === id ? agent : item) : [...turn.subagents, agent] };
 }
 
 export function parseHermesUsage(raw: unknown): HermesLiveUsage | null {
@@ -145,6 +193,13 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
       return { ...turn, approvals: turn.approvals.filter((approval) => approval.id !== str(p.id)) };
     case "session.usage":
       return { ...turn, usage: parseHermesUsage(p.usage) ?? turn.usage };
+    case "subagent.spawn_requested":
+    case "subagent.start":
+    case "subagent.progress":
+    case "subagent.thinking":
+    case "subagent.tool":
+    case "subagent.complete":
+      return updateSubagent(turn, event.type, p);
     case "message.complete": {
       const status = str(p.status);
       const outcome = status === "error" ? "error" : status === "interrupted" ? "interrupted" : "complete";

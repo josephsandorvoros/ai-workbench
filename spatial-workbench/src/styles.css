@@ -4488,6 +4488,72 @@ h3 {
 .activity-label { display: block; color: var(--color-text-muted); font-size: var(--font-size-micro); padding: 0 var(--space-sm) var(--space-sm); }
 .activity-group-item .activity-label { padding-top: var(--space-lg); }
 .activity-footer { color: var(--color-text-muted); font-size: var(--font-size-micro); line-height: 1.6; margin: auto 0 0; padding: var(--space-xl) var(--space-sm) 0; }
+.hermes-activity { --hermes-signal: #a78bfa; margin-top: auto; padding-top: var(--space-lg); }
+.hermes-activity-idle { --hermes-signal: #9aa3b2; }
+.hermes-activity-warning { --hermes-signal: #ffb866; }
+.hermes-activity-error { --hermes-signal: #ff6b8a; }
+.hermes-activity-complete { --hermes-signal: #86efac; }
+.hermes-activity-trigger {
+  align-items: center; display: flex; gap: 10px; width: 100%; padding: 8px 6px;
+  background: #171622; border: 1px solid rgba(167, 139, 250, 0.18); border-radius: 12px;
+  color: var(--color-text-primary); cursor: pointer; text-align: left;
+}
+.hermes-activity-trigger:hover, .hermes-activity-trigger[aria-expanded="true"] { border-color: var(--hermes-signal); background: #201c30; }
+.hermes-activity-trigger:focus-visible, .hermes-activity-close:focus-visible { outline: 2px solid var(--color-accent-soft); outline-offset: 3px; }
+.hermes-activity-orbit {
+  position: relative; display: grid; place-items: center; flex: 0 0 30px; width: 30px; height: 30px;
+  border: 1px solid var(--hermes-signal); border-radius: 50%; color: var(--hermes-signal);
+}
+.hermes-activity-orbit::before { content: ""; position: absolute; inset: 4px; border: 1px dashed currentColor; border-radius: 50%; opacity: .55; }
+.hermes-activity-orbit::after { content: ""; position: absolute; top: -3px; left: 13px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.hermes-activity-orbit span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+.hermes-activity-working .hermes-activity-orbit::before { animation: hermes-orbit 8s linear infinite; }
+@keyframes hermes-orbit { to { transform: rotate(360deg); } }
+.hermes-activity-label { min-width: 0; display: grid; line-height: 1.3; }
+.hermes-activity-label strong { font-size: var(--font-size-xs); }
+.hermes-activity-label small { overflow: hidden; color: var(--hermes-signal); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.hermes-activity-panel {
+  position: fixed; z-index: 40; bottom: 18px; left: calc(var(--tool-rail-width) + 10px);
+  width: min(320px, calc(100vw - var(--tool-rail-width) - 24px)); max-height: min(560px, calc(100vh - 36px)); overflow-y: auto;
+  padding: 18px; border: 1px solid rgba(167, 139, 250, .25); border-radius: 16px;
+  background: #191824; box-shadow: 0 18px 55px rgba(0, 0, 0, .55); color: var(--color-text-primary);
+}
+.hermes-activity-heading { display: flex; justify-content: space-between; gap: 12px; align-items: start; }
+.hermes-activity-heading h2 { margin: 2px 0 14px; font-size: 16px; line-height: 1.3; }
+.hermes-activity-eyebrow { color: #b7a8db; font: 600 10px var(--font-family-mono); letter-spacing: .08em; }
+.hermes-activity-close { border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; font-size: 22px; line-height: 1; }
+.hermes-activity-now { display: flex; gap: 10px; align-items: center; padding: 12px; border: 1px solid rgba(167, 139, 250, .16); border-radius: 10px; background: #222032; }
+.hermes-activity-now div { display: grid; min-width: 0; line-height: 1.4; }
+.hermes-activity-now strong { overflow-wrap: anywhere; font-size: 13px; }
+.hermes-activity-now small, .hermes-activity-timing { color: var(--color-text-secondary); font-size: 11px; }
+.hermes-activity-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--hermes-signal); box-shadow: 0 0 10px var(--hermes-signal); }
+.hermes-activity-timing { margin: 8px 2px 0; font-family: var(--font-family-mono); }
+.hermes-activity-error { margin: 10px 0 0; color: var(--color-status-danger); font-size: 12px; overflow-wrap: anywhere; }
+.hermes-activity-context { margin-top: 16px; color: var(--color-text-secondary); font-size: 12px; }
+.hermes-activity-context span { display: flex; justify-content: space-between; }
+.hermes-activity-context span strong { color: var(--color-text-primary); font-family: var(--font-family-mono); }
+.hermes-activity-context div { height: 4px; margin-top: 6px; border-radius: 4px; background: rgba(255,255,255,.09); overflow: hidden; }
+.hermes-activity-context i { display: block; height: 100%; background: var(--color-accent-soft); }
+.hermes-activity-agents { margin-top: 18px; }
+.hermes-activity-agents ul { list-style: none; padding: 0; margin: 6px 0 0; }
+.hermes-activity-agents li { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.hermes-agent-heading { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.hermes-agent-heading strong { font-size: 12px; overflow-wrap: anywhere; }
+.hermes-agent-heading small { flex-shrink: 0; color: var(--color-text-secondary); font: 10px var(--font-family-mono); }
+.hermes-agent-heading .hermes-agent-running, .hermes-agent-heading .hermes-agent-queued { color: var(--color-accent-soft); }
+.hermes-agent-heading .hermes-agent-completed { color: var(--color-status-done); }
+.hermes-agent-heading .hermes-agent-failed { color: var(--color-status-danger); }
+.hermes-activity-agents p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.hermes-activity-agents .hermes-agent-summary { color: var(--color-text-secondary); max-height: 6em; overflow-y: auto; }
+.hermes-activity-recent { margin-top: 18px; }
+.hermes-activity-recent ul { list-style: none; padding: 0; margin: 6px 0 0; }
+.hermes-activity-recent li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; }
+.hermes-activity-recent li span { overflow-wrap: anywhere; }
+.hermes-activity-recent li small { color: var(--color-text-muted); font-family: var(--font-family-mono); }
+.hermes-activity-recent li .hermes-tool-running { color: var(--color-accent-soft); }
+.hermes-activity-recent li .hermes-tool-error { color: var(--color-status-danger); }
+.hermes-activity-recent p, .hermes-activity-footnote { color: var(--color-text-muted); font-size: 11px; line-height: 1.5; }
+.hermes-activity-footnote { margin: 14px 0 0; }
 .conversation-stage { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .conversation-stage .agent-chat { background: transparent; border: 0; border-radius: 0; box-shadow: none; min-width: 0; }
 .conversation-stage .agent-chat-header { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: var(--space-md) var(--space-lg); }
@@ -4871,6 +4937,8 @@ h3 {
   .chat-first-shell { --tool-rail-width: 56px; }
   .conversation-layout .activity-btn { justify-content: center; padding: var(--space-sm) 0; }
   .conversation-layout .activity-btn span, .activity-label, .activity-footer { display: none; }
+  .hermes-activity-trigger { justify-content: center; padding: 5px; }
+  .hermes-activity-label { display: none; }
   .chat-first-shell .hero-metrics { display: none; }
 }
 
