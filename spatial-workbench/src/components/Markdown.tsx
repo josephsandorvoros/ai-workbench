@@ -1,6 +1,10 @@
-import { Children, useMemo, useState, type ReactElement } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { Children, useMemo, useRef, useState, type ReactElement } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Renderer, type ActionEvent } from "@openuidev/react-lang";
+import { ThemeProvider, createTheme } from "@openuidev/react-ui";
+import "@openuidev/react-ui/styles/index.css";
+import { selectOpenUILibrary } from "../agent/openui";
 import { remarkWikilinks } from "../lib/remarkWikilinks";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
@@ -116,6 +120,43 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   );
 }
 
+const openuiTheme = createTheme({ interactiveAccentDefault: "#a78bfa" });
+
+function OpenUIBlock({ code, isStreaming, onAction }: {
+  code: string;
+  isStreaming: boolean;
+  onAction?: (event: ActionEvent, source: string, state: Record<string, unknown>) => void;
+}) {
+  const [renderError, setRenderError] = useState<{ source: string; message: string } | null>(null);
+  const state = useRef<Record<string, unknown>>({});
+  const library = selectOpenUILibrary(code, isStreaming);
+  const errorMessage = renderError?.source === code ? renderError.message : null;
+  if (!library || errorMessage) {
+    if (isStreaming) return <p role="status">Generating visual…</p>;
+    return <><p role="status">Unable to render this visual{errorMessage ? `: ${errorMessage}` : ""}; showing its source.</p><CodeBlock language="openui" code={code} /></>;
+  }
+  return (
+    <ThemeProvider mode="dark" darkTheme={openuiTheme} cssSelector=".openui-chat-surface">
+      <div className="openui-chat-surface">
+        <Renderer
+          response={code}
+          library={library}
+          isStreaming={isStreaming}
+          onAction={(event) => onAction?.(event, code, state.current)}
+          onStateUpdate={(next) => { state.current = next; }}
+          onError={(errors) => {
+            if (!isStreaming) {
+              const error = errors.find((item) => item.source === "runtime" && !item.severity);
+              setRenderError(error ? { source: code, message: error.message } : null);
+            }
+          }}
+          publishObservability={false}
+        />
+      </div>
+    </ThemeProvider>
+  );
+}
+
 /**
  * Render content as Markdown with GFM tables, lists, and highlighted code
  * blocks. Plain text without markdown syntax renders identically to before.
@@ -129,11 +170,88 @@ export function Markdown({
   content,
   onWikiLinkClick,
   onHelpLinkClick,
+  renderOpenUI = false,
+  isStreaming = false,
+  onOpenUIAction,
 }: {
   content: string;
   onWikiLinkClick?: (target: string) => void;
   onHelpLinkClick?: (href: string) => void;
+  renderOpenUI?: boolean;
+  isStreaming?: boolean;
+  onOpenUIAction?: (event: ActionEvent, source: string, state: Record<string, unknown>) => void;
 }) {
+  const options = useRef({ onWikiLinkClick, onHelpLinkClick, renderOpenUI, isStreaming, onOpenUIAction });
+  options.current = { onWikiLinkClick, onHelpLinkClick, renderOpenUI, isStreaming, onOpenUIAction };
+  const components = useMemo<Components>(() => ({
+    // Block code: intercept <pre> so we can add the header + copy button.
+    pre({ children }) {
+      const child = Children.only(children) as ReactElement<{
+        className?: string;
+        children?: React.ReactNode;
+      }>;
+      const match = /language-([\w+-]+)/.exec(child.props.className || "");
+      const code = String(child.props.children ?? "").replace(/\n$/, "");
+      if (options.current.renderOpenUI && match?.[1]?.toLowerCase() === "openui") {
+        return <OpenUIBlock code={code} isStreaming={options.current.isStreaming} onAction={options.current.onOpenUIAction} />;
+      }
+      return <CodeBlock language={match?.[1]} code={code} />;
+    },
+    // Inline code (block code is handled by `pre` above).
+    code(props) {
+      return <code className="md-inline-code">{props.children}</code>;
+    },
+    a(props) {
+      const href = props.href || "";
+      const { onHelpLinkClick, onWikiLinkClick } = options.current;
+      let previewUrl: URL | null = null;
+      try {
+        const candidate = new URL(href, window.location.href);
+        if (candidate.origin === window.location.origin
+          && candidate.searchParams.get("tab") === "project"
+          && candidate.searchParams.has("preview")) previewUrl = candidate;
+      } catch {}
+      if (href.startsWith("#help/") && onHelpLinkClick) {
+        return <a href={href} onClick={(event) => { event.preventDefault(); onHelpLinkClick(href); }}>{props.children}</a>;
+      }
+      if (href.startsWith("wiki://")) {
+        const target = decodeURIComponent(href.slice("wiki://".length));
+        if (!onWikiLinkClick) {
+          return <span className="md-wikilink-static">[[{target}]]</span>;
+        }
+        return (
+          <button
+            type="button"
+            className="md-wikilink"
+            onClick={() => onWikiLinkClick(target)}
+            title={`Open wiki page: ${target}`}
+          >
+            {props.children}
+          </button>
+        );
+      }
+      return (
+        <a
+          {...props}
+          target={previewUrl ? "_self" : "_blank"}
+          rel={previewUrl ? undefined : "noopener noreferrer"}
+          onClick={previewUrl ? (event) => {
+            event.preventDefault();
+            window.open(previewUrl.toString(), "_blank");
+          } : undefined}
+        >
+          {props.children}
+        </a>
+      );
+    },
+    table(props) {
+      return (
+        <div className="md-table-wrap">
+          <table {...props} />
+        </div>
+      );
+    },
+  }), []);
   return (
     <div className="md">
       <ReactMarkdown
@@ -141,71 +259,7 @@ export function Markdown({
         urlTransform={(value) =>
           value.startsWith("wiki://") ? value : defaultUrlTransform(value)
         }
-        components={{
-          // Block code: intercept <pre> so we can add the header + copy button.
-          pre({ children }) {
-            const child = Children.only(children) as ReactElement<{
-              className?: string;
-              children?: React.ReactNode;
-            }>;
-            const match = /language-([\w+-]+)/.exec(child.props.className || "");
-            const code = String(child.props.children ?? "").replace(/\n$/, "");
-            return <CodeBlock language={match?.[1]} code={code} />;
-          },
-          // Inline code (block code is handled by `pre` above).
-          code(props) {
-            return <code className="md-inline-code">{props.children}</code>;
-          },
-          a(props) {
-            const href = props.href || "";
-            let previewUrl: URL | null = null;
-            try {
-              const candidate = new URL(href, window.location.href);
-              if (candidate.origin === window.location.origin
-                && candidate.searchParams.get("tab") === "project"
-                && candidate.searchParams.has("preview")) previewUrl = candidate;
-            } catch {}
-            if (href.startsWith("#help/") && onHelpLinkClick) {
-              return <a href={href} onClick={(event) => { event.preventDefault(); onHelpLinkClick(href); }}>{props.children}</a>;
-            }
-            if (href.startsWith("wiki://")) {
-              const target = decodeURIComponent(href.slice("wiki://".length));
-              if (!onWikiLinkClick) {
-                return <span className="md-wikilink-static">[[{target}]]</span>;
-              }
-              return (
-                <button
-                  type="button"
-                  className="md-wikilink"
-                  onClick={() => onWikiLinkClick(target)}
-                  title={`Open wiki page: ${target}`}
-                >
-                  {props.children}
-                </button>
-              );
-            }
-            return (
-              <a
-                {...props}
-                target={previewUrl ? "_self" : "_blank"}
-                rel={previewUrl ? undefined : "noopener noreferrer"}
-                onClick={previewUrl ? (event) => {
-                  event.preventDefault();
-                  window.open(previewUrl.toString(), "_blank");
-                } : undefined}
-              >
-                {props.children}
-              </a>
-            );
-          },
-          table(props) {
-            return (
-              <div className="md-table-wrap">
-                <table {...props} />
-              </div>
-            );
-          },
-        }}
+        components={components}
       >
         {content}
       </ReactMarkdown>

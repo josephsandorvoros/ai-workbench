@@ -6,6 +6,8 @@ A browser-based AI workbench: agent chat (Hermes / OpenCode / any OpenAI-compati
 
 Chat is the central workspace. On desktop, open **Documents** or **Projects** from the left navigation to work in a focused **Canvas** beside chat. Use **New** in the Canvas header to create an item, and **Related work** to open items or files linked to the conversation. Under **Project**, use the file dropdown to navigate folders and open a workspace file, or filter Canvas items by folder. Other tools, including **Source Control**, remain available separately from the tool rail. Resize or expand the panel, and close or reopen Canvas without losing the conversation or editor state. Phones use a **chat-only** layout without the canvas, tool rail, or monitoring. Normal desktop page loads start with chat only; `?tab=...` links still open a specific workspace on desktop.
 
+Chat can display model-generated OpenUI dashboards, charts, tables, and forms alongside Markdown when useful. Models receive component formatting instructions with each chat request and may still answer in ordinary Markdown. Visuals stay in the conversation, not separate Canvas artifacts; copying a message copies its source, and spoken replies omit visual blocks. Form submissions add their values to the composer for review, never run tools directly, and entered values are not restored when the chat is reloaded. Malformed output remains visible as source. OpenUI tool queries, external-image components, and link actions are not enabled.
+
 **Documents** is the first content workspace in Canvas. Create a Markdown document as a chat draft or link it to an existing workspace project folder, edit and preview it, then use **Save** and **Download**. Find it again under its chat or filter Canvas items by project folder in **Related work**. Documents are stored in the managed server library (`$HERMES_HOME/spatial-workbench/documents.json`), not as project files; include that library in backups. A stale save is rejected rather than overwriting another edit.
 
 Chat includes the visible Canvas context with each message, including up to 12,000 characters of an open Canvas item, project file, or wiki note; this is sent to the selected model provider. A tool-enabled direct API assistant can read and edit Canvas items, and the bundled Workbench MCP server provides the same tools to a configured Hermes Gateway after the updated server is deployed and reloaded. Other providers may not have those tools. AI edits retain a restorable previous version under **History**; unsaved editor changes are preserved if an item changes elsewhere. Other workspaces currently provide their name, not detailed selection context.
@@ -109,7 +111,7 @@ Open **Terminal -> Versions** and use **Check now**. Hermes Agent and OpenCode h
 
 ```bash
 cd spatial-workbench
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm test && npm run build
 npm run dev                        # http://localhost:1420
 
@@ -123,3 +125,5 @@ All settings come from environment variables (see `deploy/.env.example`). For lo
 - `~/.config/spatial-workbench/dashboard.env` (or `WORKBENCH_ENV_FILE`) — API settings: `HERMES_HOME`, `WORKSPACE_ROOT`, `WIKI_ROOT`, `STATS_SOURCE`, `LLAMA_PROPS_URL`, ...
 
 Both are loaded without overriding real environment variables and are never baked into images.
+
+The OpenUI dependency sends installation telemetry unless disabled; use the environment variable above when installing dependencies. The web image build disables it. OpenUI runtime telemetry is not enabled by Workbench.

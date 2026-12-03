@@ -1,12 +1,17 @@
 {
   "excalidrawVersion": "0.18.1",
-  "allowedLicenses": ["MIT", "ISC", "BSD-3-Clause", "Apache-2.0", "Apache-2.0 OR MIT", "(MPL-2.0 OR Apache-2.0)", "(MIT OR GPL-3.0-or-later)", "CC-BY-4.0", "CC0-1.0", "(MIT AND Zlib)", "Unlicense", "0BSD", "BlueOak-1.0.0"],
+  "allowedLicenses": ["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "Apache-2.0 OR MIT", "(MPL-2.0 OR Apache-2.0)", "(MIT OR GPL-3.0-or-later)", "CC-BY-4.0", "CC0-1.0", "(MIT AND Zlib)", "Unlicense", "0BSD", "BlueOak-1.0.0"],
   "packages": {
     "@excalidraw/excalidraw@0.18.1": {"source": "excalidraw"},
     "react-resizable-panels@3.0.6": {"source": "panels"},
     "react-remove-scroll-bar@2.3.8": {"source": "scroll"},
     "khroma@2.1.0": {"license": "MIT"},
-    "saxes@5.0.1": {"source": "saxes"}
+    "saxes@5.0.1": {"source": "saxes"},
+    "@ag-ui/core@1.0.5": {"license": "MIT"},
+    "format@0.2.2": {"source": "format"},
+    "highlightjs-vue@1.0.0": {"source": "cc0"},
+    "rehype-katex@7.0.1": {"source": "remark-math"},
+    "remark-math@6.0.0": {"source": "remark-math"}
   },
   "radixPackages": {
     "@radix-ui/primitive": ["1.0.0", "1.1.1"],
@@ -66,6 +71,18 @@
     "saxes": {
       "url": "https://raw.githubusercontent.com/lddubeau/saxes/v5.0.1/LICENSE",
       "sha256": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e"
+    },
+    "format": {
+      "url": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt",
+      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    },
+    "cc0": {
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt",
+      "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    "remark-math": {
+      "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
+      "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
     },
     "ofl": {
       "url": "https://openfontlicense.org/documents/OFL.txt",

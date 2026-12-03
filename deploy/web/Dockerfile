@@ -6,7 +6,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 libfreetype6 \
     && rm -rf /var/lib/apt/lists/*
 COPY spatial-workbench/package.json spatial-workbench/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN OPENUI_TELEMETRY_DISABLED=1 npm ci --no-audit --no-fund
 RUN npm audit --audit-level=moderate
 COPY spatial-workbench/ ./
 COPY deploy/README.md /deploy/README.md

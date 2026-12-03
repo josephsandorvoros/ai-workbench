@@ -100,6 +100,11 @@ export async function collectNotices(frontend, fetchNotice = fetch) {
       if (!source) throw new Error(`Missing license text: ${manifest.name}@${manifest.version}`);
       notices.push(await sourceNotice(source));
     }
+    if (manifest.name === "format") {
+      const header = sourceNoticeHeader(readFileSync(path.join(directory, "format.js"), "utf8"));
+      if (!header) throw new Error("Review format's missing copyright notice.");
+      notices.push({ file: "format.js (original notice header)", text: header });
+    }
     if (manifest.name === "pako") {
       const zlib = path.join(directory, "lib", "zlib");
       for (const filename of readdirSync(zlib).filter((name) => name.endsWith(".js"))) {

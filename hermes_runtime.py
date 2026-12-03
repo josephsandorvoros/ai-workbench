@@ -44,7 +44,14 @@ subprocess.run(command, env=runtime_environment(), check=True)
 
 PM_INSTALL_DISCORD = """
 import sys
+from pm.install import drift
 from pm.runtime import run_cli
+missing = sorted(drift(include_venv=False))
+if missing:
+    print("Preparing required Hermes tools: " + ", ".join(missing), flush=True)
+    result = run_cli(['install', *missing])
+    if result:
+        sys.exit(result)
 sys.exit(run_cli(['install', '--extra', 'discord']))
 """
 

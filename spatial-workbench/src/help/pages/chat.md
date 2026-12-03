@@ -4,6 +4,8 @@ Choose a connection in **Agent Workbench**, then use the central **Chat**. Tools
 
 **Hermes Gateway** talks to the full Hermes agent, including its server-side tools, skills, and memory. **OpenAI API**, **Local model API**, and **Custom API endpoint** talk to the chosen model directly. The tools available through these paths are different. See [Models & connections](#help/connections).
 
+Chat can add charts, dashboards, tables, and forms when useful. Responses still include normal text; not every model will produce a visual. Form submissions add the values to the composer so you can review them before sending; they do not execute actions or tools. Avoid entering passwords or secrets into generated forms. Form entries are not restored after reloading the chat. If a visual cannot be parsed, its source is shown instead. Copying a reply copies that source, and spoken replies omit visual blocks. Visuals stay in the chat and do not create Canvas items. External images, link actions, and direct OpenUI tool queries are not enabled.
+
 ## Add context
 
 Use the context control or type `@` to choose supported context sources. Attach relevant files or images when the chosen connection supports them. Review attached context before sending: it may be transmitted to your model provider.

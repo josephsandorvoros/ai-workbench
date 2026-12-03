@@ -27,6 +27,7 @@ import {
 } from "../agent/slashMenu";
 import type { ChatMessage as ChatMlMessage } from "../agent/chatml";
 import { fetchSharedHermesContext } from "../agent/sharedContext";
+import { OPENUI_INSTRUCTIONS, openUIActionDraft } from "../agent/openui";
 import { canvasContextPrompt, type ActiveCanvasContext } from "../agent/activeCanvasContext";
 import { LOCAL_VISUAL_TOOLS } from "../agent/boardTools";
 import { executeTool } from "../agent/toolExecutor";
@@ -1546,6 +1547,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
     const promptText = [canvasContextPrompt(canvasContext, activeSessionId), buildContextPrompt(chips), buildAttachmentPrompt(attachments), commandPrompt ?? text]
       .filter(Boolean)
       .join("\n\n");
+    const modelPromptText = `${promptText}\n\n${OPENUI_INSTRUCTIONS}`;
     const images = attachments.flatMap((item) => (item.dataUrl ? [item.dataUrl] : []));
 
     const userMessage: ChatMessage = {
@@ -1560,7 +1562,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
     // What the model sees: this turn carries the context/attachment preamble and images.
     const apiHistory: ChatMlMessage[] = history.map((message) => ({
       role: message.role,
-      content: message.id === userMessage.id ? promptText : message.content,
+      content: message.id === userMessage.id ? modelPromptText : message.content,
       images: imagesByMessage.current.get(message.id),
     }));
     setMessages(history);
@@ -1626,7 +1628,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
           { id: assistantId, role: "assistant", content: "", timestamp: Date.now() },
         ]);
         if (isGateway) {
-          const started = await hermesLive.prompt(activeSessionId, promptText, images);
+          const started = await hermesLive.prompt(activeSessionId, modelPromptText, images);
           const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
           saveActiveHermesRun(activeSessionId, run);
           if (stopRequestedRef.current) await hermesLive.interrupt(activeSessionId);
@@ -1782,7 +1784,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
 
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       const resolved = { ...providerConfig, cliPath: await resolveCliPath(providerConfig) };
-      const result = await runCliTurn(resolved, buildCliPrompt(history, promptText));
+      const result = await runCliTurn(resolved, buildCliPrompt(history, modelPromptText));
       const reply = result.ok
         ? result.output
         : `⚠ CLI harness failed: ${result.error ?? "unknown error"}\n${result.output}`;
@@ -2032,7 +2034,21 @@ export function AgentChat({ labelOverride, onActiveSessionChange, canvasContext 
                     {showThinking ? (
                       <span className="thinking">{reasoningText || "Thinking…"}</span>
                     ) : (
-                      <Markdown content={message.content} />
+                      <Markdown
+                        content={message.content}
+                        renderOpenUI={message.role === "assistant"}
+                        isStreaming={isThinking && isLastAssistant}
+                        onOpenUIAction={(event, source, state) => {
+                          const draft = openUIActionDraft(event, source, state);
+                          if (draft === null) {
+                            setMenuNotice("This visual action is not available in chat.");
+                            return;
+                          }
+                          setInput((current) => [current.trim(), draft].filter(Boolean).join("\n\n"));
+                          setMenuNotice(`${event.formName ? "Form response" : "Response"} added to the composer. Review it before sending.`);
+                          inputRef.current?.focus();
+                        }}
+                      />
                     )}
                   </div>
                 ) : null}

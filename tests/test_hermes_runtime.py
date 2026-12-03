@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from hermes_runtime import DISCORD_CHECK, PM_CHECK, PM_METADATA, RuntimeManager, UPSTREAM, atomic_json, supervise
+from hermes_runtime import DISCORD_CHECK, PM_CHECK, PM_INSTALL_DISCORD, PM_METADATA, RuntimeManager, UPSTREAM, atomic_json, supervise
 
 
 class HermesRuntimeTests(unittest.TestCase):
@@ -78,6 +78,11 @@ class HermesRuntimeTests(unittest.TestCase):
             ".git/HEAD": "a" * 40,
             "uv.lock": "locked application",
             "pm/__init__.py": "",
+            "pm/install.py": """
+def drift(include_venv=True):
+    assert include_venv is False
+    return {'npm': 'outdated', 'ffmpeg': 'outdated'}
+""",
             "pm/pyproject.toml": "locked PM project",
             "pm/uv.lock": "locked PM dependencies",
             "hermes_cli/__init__.py": "",
@@ -134,7 +139,10 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from pm.environments import record
-if sys.argv[1:] == ['install', '--extra', 'discord']:
+if sys.argv[1:] == ['install', 'ffmpeg', 'npm']:
+    (root / 'prepared-tools').write_text('ffmpeg,npm')
+elif sys.argv[1:] == ['install', '--extra', 'discord']:
+    assert (root / 'prepared-tools').read_text() == 'ffmpeg,npm'
     selection = record(root)
     generation = selection.parent / 'environments' / 'discord'
     venv.EnvBuilder(with_pip=False).create(generation)
@@ -220,6 +228,7 @@ elif sys.argv[1:] != ['--help']:
             self.assertTrue(manager.runtime_available(release))
             self.assertEqual(before_locks, [(target / name).read_bytes() for name in ("uv.lock", "pm/uv.lock")])
             self.assertTrue(any(PM_CHECK in command for command in commands))
+            self.assertEqual((target / "prepared-tools").read_text(), "ffmpeg,npm")
             with patch.dict(os.environ, {**manager.env, "HERMES_HOME": str(manager.home)}), \
                     patch("hermes_runtime.os.execve") as execute:
                 from hermes_runtime import exec_cli
@@ -399,6 +408,26 @@ elif sys.argv[1:] != ['--help']:
             log = manager.root / "preparation.log"
             self.assertIn("missing SDK", log.read_text())
             self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
+    def test_discord_preparation_skips_current_tools_and_stops_on_tool_failure(self):
+        for missing, result, expected in (
+            ({}, 0, [["install", "--extra", "discord"]]),
+            ({"ripgrep": "outdated"}, 7, [["install", "ripgrep"]]),
+        ):
+            with self.subTest(missing=missing):
+                calls = []
+
+                def run_cli(arguments):
+                    calls.append(arguments)
+                    return result
+
+                install = SimpleNamespace(drift=lambda **kwargs: missing if kwargs == {"include_venv": False} else self.fail())
+                runtime = SimpleNamespace(run_cli=run_cli)
+                with patch.dict(sys.modules, {"pm": SimpleNamespace(), "pm.install": install, "pm.runtime": runtime}):
+                    with self.assertRaises(SystemExit) as exit_code:
+                        exec(PM_INSTALL_DISCORD, {})
+                self.assertEqual(exit_code.exception.code, result)
+                self.assertEqual(calls, expected)
 
     def test_api_health_does_not_hide_missing_discord(self):
         with tempfile.TemporaryDirectory() as home:
