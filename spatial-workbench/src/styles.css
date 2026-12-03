@@ -4536,15 +4536,14 @@ h3 {
 .hermes-activity-context i { display: block; height: 100%; background: var(--color-accent-soft); }
 .hermes-activity-agents { margin-top: 18px; }
 .hermes-activity-agents ul { list-style: none; padding: 0; margin: 6px 0 0; }
-.hermes-activity-agents li { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
-.hermes-agent-heading { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
-.hermes-agent-heading strong { font-size: 12px; overflow-wrap: anywhere; }
-.hermes-agent-heading small { flex-shrink: 0; color: var(--color-text-secondary); font: 10px var(--font-family-mono); }
-.hermes-agent-heading .hermes-agent-running, .hermes-agent-heading .hermes-agent-queued { color: var(--color-accent-soft); }
-.hermes-agent-heading .hermes-agent-completed { color: var(--color-status-done); }
-.hermes-agent-heading .hermes-agent-failed { color: var(--color-status-danger); }
+.hermes-agent-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; line-height: 1.4; white-space: nowrap; }
+.hermes-agent-row strong { font-size: 12px; font-weight: 500; }
+.hermes-agent-row small { margin-left: auto; color: var(--color-text-secondary); font: 10px var(--font-family-mono); }
+.hermes-agent-dot { width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: var(--color-accent-soft); }
+.hermes-agent-queued .hermes-agent-dot { background: var(--color-text-muted); }
+.hermes-agent-failed .hermes-agent-dot { background: var(--color-status-danger); }
+.hermes-agent-failed small { color: var(--color-status-danger); }
 .hermes-activity-agents p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-.hermes-activity-agents .hermes-agent-summary { color: var(--color-text-secondary); max-height: 6em; overflow-y: auto; }
 .hermes-activity-recent { margin-top: 18px; }
 .hermes-activity-recent ul { list-style: none; padding: 0; margin: 6px 0 0; }
 .hermes-activity-recent li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 12px; }

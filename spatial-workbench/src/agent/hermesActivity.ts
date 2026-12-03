@@ -10,6 +10,17 @@ export interface HermesActivity {
   notice?: string;
 }
 
+export function hermesToolCategory(name: string): string {
+  if (["read_file", "write_file", "patch", "search_files"].includes(name)) return "FILES";
+  if (["terminal", "execute_code", "process_manage"].includes(name)) return "SHELL";
+  if (["web_search", "web_extract"].includes(name)) return "WEB";
+  if (name === "browser_exec") return "BROWSER";
+  if (name === "delegate_task" || name.startsWith("cronjob") || name.startsWith("subagent.")) return "AGENTS";
+  if (name === "memory" || name.startsWith("lcm_")) return "MEMORY";
+  if (["clarify", "todo_list"].includes(name)) return "YOU";
+  return "TOOLS";
+}
+
 export function hermesActivityStatus(activity: HermesActivity): { label: string; tone: string } {
   if (!activity.enabled) return { label: "Not selected", tone: "idle" };
   if (activity.error || activity.turn?.error || activity.turn?.outcome === "error" || activity.turn?.outcome === "lost") {

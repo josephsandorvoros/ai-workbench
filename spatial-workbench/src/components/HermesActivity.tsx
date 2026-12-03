@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { hermesActivityStatus, type HermesActivity as Activity } from "../agent/hermesActivity";
+import { hermesActivityStatus, hermesToolCategory, type HermesActivity as Activity } from "../agent/hermesActivity";
 
 function elapsed(since: number, now: number): string {
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
@@ -24,7 +24,9 @@ export function HermesActivity({ activity }: { activity: Activity }) {
   }, [open]);
   const status = hermesActivityStatus(activity);
   const tools = activity.turn?.tools.slice(-5).reverse() ?? [];
-  const subagents = activity.turn?.subagents ?? [];
+  const subagents = (activity.turn?.subagents ?? [])
+    .map((agent, index) => ({ agent, label: `Agent ${index + 1}` }))
+    .filter(({ agent }) => agent.status === "running" || agent.status === "queued" || agent.status === "failed");
   const usage = activity.turn?.usage;
   const percent = usage && usage.contextMax > 0 ? Math.max(0, Math.min(100, usage.contextPercent)) : null;
   const working = activity.running && !activity.turn?.done;
@@ -50,18 +52,14 @@ export function HermesActivity({ activity }: { activity: Activity }) {
           {percent !== null && <div className="hermes-activity-context"><span>Context <strong>{usage?.estimated ? "~" : ""}{Math.round(percent)}%</strong></span><div><i style={{ width: `${percent}%` }} /></div></div>}
           <div className="hermes-activity-agents">
             <span className="hermes-activity-eyebrow">SUBAGENTS</span>
-            {subagents.length ? <ul>{subagents.map((agent) => {
-              const active = agent.status === "queued" || agent.status === "running";
-              const label = activity.error && active ? `Last seen ${agent.status}` : agent.status === "finished" ? "Finished (outcome unknown)" : agent.status;
-              return <li key={agent.id}>
-                <div className="hermes-agent-heading"><strong>{agent.goal}</strong><small className={`hermes-agent-${agent.status}`}>{label}</small></div>
-                {agent.model && <p>Model: {agent.model}</p>}
-                {agent.activity && <p>Latest: {agent.activity}</p>}
-                {agent.toolCount !== null && <p>{agent.toolCount} tool call{agent.toolCount === 1 ? "" : "s"}</p>}
-                {agent.durationSeconds !== null && <p>Duration: {Math.round(agent.durationSeconds)}s</p>}
-                {agent.summary && <p className="hermes-agent-summary">{agent.summary}</p>}
+            {subagents.length ? <ul>{subagents.map(({ agent, label }) => {
+              const category = agent.status === "failed" ? "FAILED" : agent.status === "queued" ? "QUEUED" : hermesToolCategory(agent.toolName || "subagent.start");
+              return <li key={agent.id} className={`hermes-agent-row hermes-agent-${agent.status}`} aria-label={`${label}: ${activity.error ? "last seen " : ""}${agent.status}, ${category}`}>
+                <span className="hermes-agent-dot" aria-hidden="true" />
+                <strong>{label}</strong>
+                <small>{activity.error && agent.status !== "failed" ? `LAST SEEN · ${category}` : category}</small>
               </li>;
-            })}</ul> : <p>No subagent activity received for this chat.</p>}
+            })}</ul> : <p>No subagents running.</p>}
           </div>
           <div className="hermes-activity-recent">
             <span className="hermes-activity-eyebrow">RECENT TOOLS</span>

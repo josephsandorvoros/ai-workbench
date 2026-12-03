@@ -40,6 +40,7 @@ export interface HermesLiveSubagent {
   model: string;
   status: "queued" | "running" | "completed" | "failed" | "interrupted" | "finished";
   activity: string;
+  toolName: string;
   summary: string;
   toolCount: number | null;
   durationSeconds: number | null;
@@ -110,6 +111,7 @@ function updateSubagent(turn: HermesLiveTurn, eventType: string, payload: Record
     goal: goal || previous?.goal || "Subagent",
     model: str(payload.model) || previous?.model || "",
     status,
+    toolName: eventType === "subagent.tool" ? str(payload.tool_name) || previous?.toolName || "" : previous?.toolName || "",
     activity: eventType === "subagent.tool"
       ? str(payload.tool_name) || previous?.activity || ""
       : eventType === "subagent.progress"

@@ -53,10 +53,21 @@ describe("applyHermesEvent", () => {
     ]);
     assert.deepEqual(turn.subagents[0], {
       id: "one", goal: "Review code", model: "model-a", status: "failed", activity: "search_files",
-      summary: "Tests failed", toolCount: 2, durationSeconds: 12.5,
+      toolName: "search_files", summary: "Tests failed", toolCount: 2, durationSeconds: 12.5,
     });
     assert.equal(turn.subagents[1].status, "running");
     assert.equal(turn.subagents[1].activity, "Running tests");
+  });
+
+  it("keeps the latest tool separate from batched progress text", () => {
+    const turn = run([
+      ["subagent.start", { subagent_id: "one", goal: "Research" }],
+      ["subagent.tool", { subagent_id: "one", tool_name: "web_search" }],
+      ["subagent.progress", { subagent_id: "one", text: "Searched several sources" }],
+      ["subagent.thinking", { subagent_id: "one" }],
+    ]);
+    assert.equal(turn.subagents[0].toolName, "web_search");
+    assert.equal(turn.subagents[0].activity, "Searched several sources");
   });
 
   it("tracks older identity fields and does not invent a successful outcome", () => {

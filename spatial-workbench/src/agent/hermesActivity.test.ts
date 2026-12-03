@@ -1,7 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hermesActivityStatus, type HermesActivity } from "./hermesActivity.ts";
+import { hermesActivityStatus, hermesToolCategory, type HermesActivity } from "./hermesActivity.ts";
 import { applyHermesEvent, emptyHermesTurn } from "./hermesLiveEvents.ts";
+
+test("activity groups tool names without treating MCP names as built-in tools", () => {
+  const groups = {
+    FILES: ["read_file", "write_file", "patch", "search_files"],
+    SHELL: ["terminal", "execute_code", "process_manage"],
+    WEB: ["web_search", "web_extract"],
+    BROWSER: ["browser_exec"],
+    AGENTS: ["delegate_task", "cronjob", "cronjob_list", "subagent.start", "subagent.tool"],
+    MEMORY: ["memory", "lcm_search", "lcm_expand"],
+    YOU: ["clarify", "todo_list"],
+    TOOLS: ["mcp_read_file", "unknown", ""],
+  };
+  for (const [category, names] of Object.entries(groups)) {
+    for (const name of names) assert.equal(hermesToolCategory(name), category, name);
+  }
+});
 
 test("activity reflects actual Hermes events and connection state", () => {
   const activity: HermesActivity = { enabled: true, running: true, startedAt: 1, lastEventAt: null, turn: emptyHermesTurn(), error: "" };
