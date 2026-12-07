@@ -127,3 +127,13 @@ All settings come from environment variables (see `deploy/.env.example`). For lo
 Both are loaded without overriding real environment variables and are never baked into images.
 
 The OpenUI dependency sends installation telemetry unless disabled; use the environment variable above when installing dependencies. The web image build disables it. OpenUI runtime telemetry is not enabled by Workbench.
+
+The web image gates publishing on `npm audit --audit-level=moderate`, tests, and
+the production build. Security overrides pin DOMPurify to a patched release and
+upgrade ExcelJS's archive/extraction dependencies while retaining ExcelJS 4's
+workbook API. Archiver 5 is retained for ExcelJS's custom stream compatibility;
+its archive utilities use the `glob.sync` API supported by the patched Glob 14
+release. Unzipper's upgrade removes
+the legacy fstream/rimraf/Glob chain. Keep the workbook roundtrip, streaming
+archive, and absolute-ignore regression tests passing when updating these pins;
+do not use `npm audit fix --force` to accept breaking editor/spreadsheet downgrades.

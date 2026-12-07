@@ -68,6 +68,79 @@ The terminal token is needed for CLI-mode harnesses. Read it with:
 sudo docker compose --project-directory /opt/spatial-workbench --env-file /opt/spatial-workbench/.env -f /opt/spatial-workbench/docker-compose.yml exec agent cat /opt/data/workbench.env
 ```
 
+## Document tools and config backups
+
+The agent image installs Debian's LibreOffice Writer/Calc/Impress, Poppler utilities,
+and Liberation/DejaVu fonts at build time. Runtime shells remain non-root; neither
+sudo nor runtime apt installation is needed. Native package versions follow the
+base image's Debian repositories at build time. Record the image digest and
+`dpkg-query -W 'libreoffice*' 'poppler-utils' 'fonts-*'` output for each release.
+Rebuild and publish the agent image at least monthly and promptly for relevant
+Debian security fixes; a Hermes runtime update does not update these OS packages.
+
+Python document libraries remain in an isolated Hermes PM environment, not the
+Hermes interpreter. With a Hermes release supporting `pm environment` (verified
+on v0.23.6), run this explicit provisioning command in the Workbench terminal
+when creating or intentionally updating the documents environment:
+
+```bash
+DOC_PYTHON="$(hermes pm environment documents \
+  --requirement 'Pillow>=11,<13' \
+  --requirement 'openpyxl>=3.1,<4' \
+  --requirement 'pdfplumber>=0.11,<1' \
+  --requirement 'pypdf>=6,<7' \
+  --requirement 'pypdfium2>=4,<6' \
+  --requirement 'pytest>=8,<10' \
+  --requirement 'python-docx>=1.2,<2' \
+  --requirement 'python-pptx>=1,<2' \
+  --requirement 'reportlab>=4,<5')" || exit "$?"
+"$DOC_PYTHON" -c 'import PIL, openpyxl, pdfplumber, pypdf, pypdfium2, pytest, docx, pptx, reportlab'
+```
+
+PM prints the selected interpreter path; use that path for document scripts and
+tests instead of assuming `python` selects it. Rediscover it through PM after
+reopening the terminal or changing runtimes. `--extra` and `--requirement` are
+repeatable but mutually exclusive, and one mode is required. The v0.23.6 help
+omits that restriction. An unsupported command or failed provisioning is an
+error, not permission to use raw pip/uv in a Hermes- or PM-owned environment.
+
+The Compose `hermes-data` volume retains `/opt/data/environments/documents`,
+`/opt/data/tools/office`, and `/opt/data/.local/bin` when reused across container
+replacement; `workspace` retains document artifacts. Persistence does not imply
+binary compatibility: revalidate virtualenvs and rootless native payloads after
+base OS/Python changes. Never remove the volumes during an ordinary upgrade.
+Existing user-local Office/Poppler launchers are preserved and may still precede
+the packaged tools on PATH. Keep them and their manifests until the replacement
+passes the same checks; test `/usr/bin/soffice` and `/usr/bin/pdfinfo` explicitly
+so a working local override cannot hide a broken image.
+
+Before retiring an override, validate a fresh image and isolated data volume:
+interpreter discovery/imports, PDF metadata/text/tables/rasterization, Word
+conversion, every fixture-deck slide, Excel cached formula results, and all five
+bundled document suites run separately. Then separately test an upgrade retaining
+the volumes and the recovery of saved artifacts. These checks are release gates,
+not claims established by build-time version checks.
+
+From the repository root, the focused non-root native-tool check can run against
+a locally built image without networking or attaching existing data volumes:
+
+```bash
+docker run --rm --network none --user 10000:10000 \
+  --entrypoint /opt/hermes/.venv/bin/python \
+  -v "$PWD/tests/test_document_tools.py:/tmp/test_document_tools.py:ro" \
+  <agent-image> /tmp/test_document_tools.py -v
+```
+
+At startup, Workbench repairs root ownership only for regular, timestamp-named
+`config.yaml.<reason>.<YYYYMMDD-HHMMSS>` files directly under
+`/opt/data/backups/config`. This handles older root-created backups that Hermes
+cannot read even when the parent directories are writable. Contents and modes
+are preserved; symlinks and other owners/files are not changed. A symlinked backup
+directory is reported and left untouched. After upgrading, verify that config/
+identity initialization emits no backup warning, the intended backup contains
+the expected config, and recovery works using a scratch home without replacing
+the active config.
+
 ## Optional voice chat
 
 The dashboard can use separate STT and TTS services. Set only `SPEECH_STT_URL` and `SPEECH_TTS_URL` in the companion agent's Portainer environment (or private deployment environment), for example `http://192.0.2.20:8081` and `http://192.0.2.20:8082` (documentation addresses; replace with your service host). These are base URLs, not paths to `/openapi.json`. The deployed agent container must be able to reach those addresses; a repository checkout on the speech host does not configure or prove connectivity from the companion container.

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy" / "install.sh"
@@ -39,6 +40,50 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue(first.startswith(original))
             self.assertIn("/opt/workbench/bin:$PATH", first)
             self.assertEqual(profile.read_text(encoding="utf-8"), first)
+
+    def test_config_backup_repair_changes_only_root_owned_canonical_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            backups = home / "backups" / "config"
+            backups.mkdir(parents=True)
+            root_backup = backups / "config.yaml.good.20261206-110923"
+            user_backup = backups / "config.yaml.good.20261206-110924"
+            note = backups / "config.yaml.my-note"
+            target = home / "outside.yaml"
+            link = backups / "config.yaml.good.20261206-110925"
+            for path in (root_backup, user_backup, note, target):
+                path.write_text("model: unchanged\n", encoding="utf-8")
+                path.chmod(0o640)
+            link.symlink_to(target)
+            original_lstat = Path.lstat
+
+            def ownership(path):
+                values = list(original_lstat(path))
+                values[4] = 10000 if path == user_backup else 0
+                return os.stat_result(values)
+
+            with patch.object(bootstrap, "UID", 10000), patch.object(bootstrap, "GID", 10000), \
+                    patch.object(bootstrap.os, "getuid", return_value=0), \
+                    patch.object(Path, "lstat", ownership), patch.object(bootstrap.os, "chown") as chown:
+                bootstrap.reconcile_config_backup_ownership(home)
+
+            chown.assert_called_once_with(root_backup, 10000, 10000, follow_symlinks=False)
+            for path in (root_backup, user_backup, note, target):
+                self.assertEqual(path.read_text(encoding="utf-8"), "model: unchanged\n")
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+            self.assertTrue(link.is_symlink())
+
+    def test_config_backup_repair_does_not_follow_symlinked_backup_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            outside = home / "outside"
+            outside.mkdir()
+            (home / "backups").symlink_to(outside, target_is_directory=True)
+            with patch.object(bootstrap, "UID", 10000), patch.object(bootstrap.os, "getuid", return_value=0), \
+                    patch.object(bootstrap.os, "chown") as chown, patch.object(bootstrap, "log") as log:
+                bootstrap.reconcile_config_backup_ownership(home)
+            chown.assert_not_called()
+            log.assert_called_once()
 
     def test_agent_image_provides_uv_before_dependency_installation(self):
         dockerfile = (SCRIPT.parent / "agent" / "Dockerfile").read_text()

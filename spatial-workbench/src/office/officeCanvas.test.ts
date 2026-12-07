@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
 import { DOMParser as XmlDomParser } from "@xmldom/xmldom";
+import ExcelJS from "exceljs";
 import {
   DEFAULT_SLIDES,
   DEFAULT_SPREADSHEET,
@@ -25,6 +31,38 @@ test("spreadsheet import and export preserve cell values and formulas", async ()
   assert.equal(imported.sheets[0].cells.A1.value, "Item");
   assert.equal(imported.sheets[0].cells.D2.formula, "=B2*C2");
   assert.equal(imported.sheets[0].cells.D2.result, 10);
+});
+
+test("ExcelJS archive dependencies preserve streaming workbook output", async () => {
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(Buffer.from(chunk));
+      callback();
+    },
+  });
+  const writer = new ExcelJS.stream.xlsx.WorkbookWriter({ stream });
+  const sheet = writer.addWorksheet("Archive check");
+  sheet.addRow(["Item", 42]).commit();
+  await writer.commit();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(Uint8Array.from(Buffer.concat(chunks)).buffer);
+  assert.equal(workbook.worksheets[0].getCell("A1").value, "Item");
+  assert.equal(workbook.worksheets[0].getCell("B1").value, 42);
+});
+
+test("archive glob expansion respects absolute ignores in brace-named directories", async (context) => {
+  const temporary = await mkdtemp(join(tmpdir(), "workbench-archive-"));
+  context.after(() => rm(temporary, { recursive: true, force: true }));
+  const root = join(temporary, "{private,public}");
+  await mkdir(root);
+  await writeFile(join(root, "public.txt"), "public");
+  await writeFile(join(root, "secret.txt"), "private");
+  const require = createRequire(import.meta.url);
+  const excelRequire = createRequire(require.resolve("exceljs"));
+  const archiveRequire = createRequire(excelRequire.resolve("archiver"));
+  const { file } = archiveRequire("archiver-utils");
+  assert.deepEqual(file.expand({ cwd: root, root, ignore: "/secret.txt" }, "*.txt"), ["public.txt"]);
 });
 
 test("slide import and export preserve editable text geometry", async () => {

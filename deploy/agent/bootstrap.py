@@ -8,6 +8,7 @@ Idempotent: generates secrets once, then re-applies env-declared settings.
 import json
 import os
 import pwd
+import re
 import secrets
 import stat
 import subprocess
@@ -41,6 +42,25 @@ def log(msg):
 def chown(path):
     if UID is not None:
         os.chown(path, UID, GID)
+
+
+def reconcile_config_backup_ownership(home=None):
+    if UID is None or os.getuid() != 0:
+        return
+    root = (Path(home) if home is not None else HERMES_HOME) / "backups" / "config"
+    if root.parent.is_symlink() or root.is_symlink():
+        log(f"not changing ownership in symlinked config backup directory {root}")
+        return
+    if not root.is_dir():
+        return
+    for path in root.iterdir():
+        if not re.fullmatch(r"config\.yaml\.[^.]+\.[0-9]{8}-[0-9]{6}", path.name):
+            continue
+        metadata = path.lstat()
+        if stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0:
+            # Older root-run initialization left backups unreadable to the Hermes loader.
+            os.chown(path, UID, GID, follow_symlinks=False)
+            log(f"config backup ownership repaired: {path}")
 
 
 def read_env(path):
@@ -264,6 +284,7 @@ def configure_hermes_mcp():
 
 def main():
     HERMES_HOME.mkdir(parents=True, exist_ok=True)
+    reconcile_config_backup_ownership()
     manager = RuntimeManager(HERMES_HOME)
     if manager.supported:
         manager.root.mkdir(parents=True, exist_ok=True)
