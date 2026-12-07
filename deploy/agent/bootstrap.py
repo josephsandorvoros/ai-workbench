@@ -21,6 +21,7 @@ if Path(__file__).parent.name == "agent":
 from opencode_config import opencode_settings, write_opencode_config
 from hermes_config import write_config as write_hermes_config
 from hermes_runtime import RuntimeManager
+from hermes_patches import apply_patch, apply_runtime_patches
 
 HERMES_HOME = Path(os.environ.get("HERMES_HOME", "/opt/data"))
 WORKSPACE_ROOT = Path(os.environ.get("WORKSPACE_ROOT", "/workspace"))
@@ -292,6 +293,8 @@ def main():
         chown(manager.root)
         for path in manager.root.iterdir():
             chown(path)
+        apply_runtime_patches(manager.runtime_path())
+        apply_patch(HERMES_HOME / "skills", "creative/p5js/templates/viewer.html", "p5-viewer.patch")
     ensure_secrets()
     ensure_managed_hermes_cli_path()
     configure_hermes_mcp()

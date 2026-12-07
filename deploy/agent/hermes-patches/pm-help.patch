@@ -1,0 +1,20 @@
+--- a/pm/cli.py
++++ b/pm/cli.py
+@@ -1074,11 +1074,14 @@
+         "environment", help="make a named side environment current and print its python",
+         description="Build or reuse HERMES_HOME/environments/NAME, an isolated venv that never "
+                     "touches Hermes's own: --extra installs the pins of a declared extra, "
+-                    "--requirement an ad hoc bounded requirement (both repeatable). "
++                    "--requirement an ad hoc bounded requirement. Choose exactly one mode: "
++                    "--extra or --requirement (not both); each flag is repeatable. "
+                     "Prints only the interpreter path on stdout.")
+     p.add_argument("name")
+-    p.add_argument("--extra", action="append", default=[], metavar="EXTRA")
+-    p.add_argument("--requirement", action="append", default=[], metavar="REQ")
++    p.add_argument("--extra", action="append", default=[], metavar="EXTRA",
++                   help="declared extra; repeatable, mutually exclusive with --requirement")
++    p.add_argument("--requirement", action="append", default=[], metavar="REQ",
++                   help="bounded requirement; repeatable, mutually exclusive with --extra")
+     p.set_defaults(func=cmd_environment)
+ 
+     p = sub.add_parser("gc", help="remove store entries nothing references")

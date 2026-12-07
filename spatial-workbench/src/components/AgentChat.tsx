@@ -2062,8 +2062,9 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             const isLastAssistant =
               message.role === "assistant" &&
               index === messages.map((m) => m.role).lastIndexOf("assistant");
+            const live = message.role === "assistant" && isThinking && index === messages.length - 1;
             const showThinking =
-              message.role === "assistant" && isThinking && !message.content && !message.toolCalls?.length;
+              live && !message.content && !message.toolCalls?.length;
             return (
               <div key={message.id} className={`chat-msg chat-msg-${message.role}`}>
                 <div className="chat-msg-meta">
@@ -2087,25 +2088,32 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
                     ))}
                   </div>
                 ) : null}
-                {message.toolCalls && message.toolCalls.length > 0 ? (
-                  <div className="tool-cards">
-                    {message.toolCalls.map((call) => (
-                      <ToolCallCard
-                        key={call.id}
-                        call={call}
-                        live={isThinking && isLastAssistant}
-                        onApprove={(id) => resolveToolApproval(id, true)}
-                        onDeny={(id) => resolveToolApproval(id, false)}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-                {message.reasoning ? (
-                  <details className="reasoning-block">
-                    <summary>Thinking</summary>
-                    <div className="reasoning-content md">
-                      <Markdown content={message.reasoning} />
-                    </div>
+                {message.toolCalls?.length || message.reasoning ? (
+                  <details className="turn-activity reasoning-block" open={live}>
+                    <summary>
+                      Turn activity{message.toolCalls?.length ? ` · ${message.toolCalls.length} tool${message.toolCalls.length === 1 ? "" : "s"}` : ""}
+                    </summary>
+                    {message.toolCalls?.length ? (
+                      <div className="tool-cards">
+                        {message.toolCalls.map((call) => (
+                          <ToolCallCard
+                            key={call.id}
+                            call={call}
+                            live={live}
+                            onApprove={(id) => resolveToolApproval(id, true)}
+                            onDeny={(id) => resolveToolApproval(id, false)}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    {message.reasoning ? (
+                      <details className="reasoning-block">
+                        <summary>Thinking</summary>
+                        <div className="reasoning-content md">
+                          <Markdown content={message.reasoning} />
+                        </div>
+                      </details>
+                    ) : null}
                   </details>
                 ) : null}
                 {message.content || showThinking ? (

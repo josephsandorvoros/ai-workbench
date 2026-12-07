@@ -100,7 +100,7 @@ DOC_PYTHON="$(hermes pm environment documents \
 PM prints the selected interpreter path; use that path for document scripts and
 tests instead of assuming `python` selects it. Rediscover it through PM after
 reopening the terminal or changing runtimes. `--extra` and `--requirement` are
-repeatable but mutually exclusive, and one mode is required. The v0.23.6 help
+repeatable but mutually exclusive, and one mode is required. Unpatched v0.23.6 help
 omits that restriction. An unsupported command or failed provisioning is an
 error, not permission to use raw pip/uv in a Hermes- or PM-owned environment.
 
@@ -109,10 +109,12 @@ The Compose `hermes-data` volume retains `/opt/data/environments/documents`,
 replacement; `workspace` retains document artifacts. Persistence does not imply
 binary compatibility: revalidate virtualenvs and rootless native payloads after
 base OS/Python changes. Never remove the volumes during an ordinary upgrade.
-Existing user-local Office/Poppler launchers are preserved and may still precede
-the packaged tools on PATH. Keep them and their manifests until the replacement
-passes the same checks; test `/usr/bin/soffice` and `/usr/bin/pdfinfo` explicitly
-so a working local override cannot hide a broken image.
+Existing user-local Office/Poppler launchers and their manifests are preserved.
+The managed `/opt/workbench/bin` directory provides only the six native Office/
+Poppler launchers and the Hermes launcher, ahead of the old local payload in
+new login shells and managed Hermes processes. Other local tools and PM-selected
+Python environments keep their existing ordering. Use the original absolute
+`/opt/data/.local/bin/<tool>` path if a document needs the old version.
 
 Before retiring an override, validate a fresh image and isolated data volume:
 interpreter discovery/imports, PDF metadata/text/tables/rasterization, Word
@@ -140,6 +142,21 @@ directory is reported and left untouched. After upgrading, verify that config/
 identity initialization emits no backup warning, the intended backup contains
 the expected config, and recovery works using a scratch home without replacing
 the active config.
+
+Workbench also carries two checked Hermes patches: PM environment help now states
+that exactly one repeatable mode (`--extra` or `--requirement`) is required, and
+the p5 viewer stacks controls above a correctly sized canvas on mobile. CLI
+argument behavior is unchanged. Patches apply to the image at build time, the
+selected persistent runtime and installed p5 template at startup, and new/selected
+runtimes during updates or rollback. Redeploying with the same data volume therefore
+does not leave the old template or CLI behind.
+
+An already-patched file is accepted; unrelated content is preserved. A conflicting
+file or symlink stops with an explicit error rather than overwriting customization.
+Absent components (for example PM in an older base image, or an uninstalled p5
+skill) are reported and not created. These patches match Hermes v0.23.6 and the
+current base-image viewer; an upstream layout change may require refreshing the
+patches before a future image/runtime update can complete.
 
 ## Optional voice chat
 

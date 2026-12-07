@@ -1876,6 +1876,11 @@ h3 {
   color: var(--color-text-secondary);
 }
 
+.turn-activity > .tool-cards,
+.turn-activity > .reasoning-block {
+  margin-top: 0.35rem;
+}
+
 /* Agent & Guardrails Workbenches */
 .agent-workbench,
 .guardrails-workbench {

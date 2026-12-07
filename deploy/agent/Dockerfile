@@ -19,6 +19,14 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && command -v ssh && command -v ssh-keygen \
     && /usr/bin/soffice --headless --version \
     && /usr/bin/pdfinfo -v
+RUN mkdir -p /opt/workbench/bin \
+    && for tool in soffice libreoffice pdfinfo pdftotext pdftoppm pdftocairo; do \
+        test -x "/usr/bin/$tool" && ln -s "/usr/bin/$tool" "/opt/workbench/bin/$tool"; \
+    done
+
+COPY hermes_patches.py /opt/workbench/hermes_patches.py
+COPY deploy/agent/hermes-patches/ /opt/workbench/hermes-patches/
+RUN python3 /opt/workbench/hermes_patches.py /opt/hermes
 
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/ai-workbench/
 COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /usr/local/bin/uv

@@ -103,6 +103,14 @@ Direct API chat can use the Workbench preview tools when its local tool loop is 
 
 Preview commands run as the agent user, not in the Jobs worker sandbox, and can access files and network services available to that user. The browser iframe has a separate sandbox boundary, not network isolation. Only run trusted code. HTML root-relative paths are rewritten for common cases; external JavaScript/CSS, generated URLs, cookies, browser storage, and framework routing can need app-specific adjustments. WebSocket/HMR support is not implemented. This is a development preview, not production hosting.
 
+## Chat activity
+
+Chat groups each assistant turn's tool calls and thinking under **Turn activity**.
+The group starts open while that turn runs and collapses when it finishes,
+including stopped or failed turns. Click the heading to expand or collapse it
+at any time; completed and loaded turns start collapsed. The final response stays
+visible, and individual tool details and approval controls are unchanged.
+
 ## Component updates
 
 Open **Terminal -> Versions** and use **Check now**. Hermes Agent and OpenCode have visible **Update** buttons, disabled when current or unsupported. Use those buttons for in-place component updates; upstream `hermes update` is a different command and can refuse Docker installations. Workbench and Sandbox updates require re-pulling the appropriate Workbench images and redeploying through your normal administration process. These actions can interrupt active work; back up persistent data first. See the [deployment guide](deploy/README.md#terminal-and-updates) for runtime recovery and image compatibility limits.

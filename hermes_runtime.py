@@ -18,6 +18,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+from hermes_patches import apply_runtime_patches
+
 UPSTREAM = "https://github.com/NousResearch/hermes-agent.git"
 TAG_PATTERN = re.compile(r"v?\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9][A-Za-z0-9.-]{0,60})?")
 
@@ -117,6 +119,8 @@ class RuntimeManager:
             VIRTUAL_ENV=str(binaries.parent), PYTHONPATH=str(runtime),
         )
         environment["PATH"] = str(binaries) + os.pathsep + environment.get("PATH", "")
+        if self.supported:
+            environment["PATH"] = "/opt/workbench/bin" + os.pathsep + environment["PATH"]
         return environment
 
     def runtime_command(self, runtime, arguments):
@@ -299,6 +303,7 @@ class RuntimeManager:
             self._run(["git", "clone", "--depth", "1", "--branch", tag, "--single-branch", UPSTREAM, str(target)], timeout=600)
             self._run(["git", "fetch", "--depth", "1", "origin", f"refs/tags/{tag}"], cwd=target, timeout=600)
             self._run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=target)
+            apply_runtime_patches(target)
             self.progress("running", "Installing the release's locked Python dependencies")
             if not (target / "uv.lock").is_file():
                 raise ValueError("This release has no dependency lock; it cannot be installed safely")
@@ -336,6 +341,7 @@ class RuntimeManager:
             raise
 
     def _select(self, current, previous):
+        apply_runtime_patches(self.runtime_path(current))
         selection = {"current": current, "previous": previous, "generation": uuid.uuid4().hex}
         atomic_json(self.state_path, selection)
         return selection
