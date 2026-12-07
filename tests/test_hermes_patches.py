@@ -1,6 +1,7 @@
 import os
 import stat
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -10,6 +11,51 @@ from hermes_runtime import RuntimeManager
 
 
 class HermesPatchTests(unittest.TestCase):
+    def test_current_turn_redirect_cannot_queue_guidance_for_a_later_turn(self):
+        source = textwrap.dedent('''\
+            def outer():
+                def correct(params, session):
+                    verb = "redirect"
+                    text = params["text"]
+                    rid = 1
+                    _note_user_input(session)
+                    agent = session.get("agent")
+                    # Redirect during the turn-build window (running=True, agent None): queue for the next turn instead of
+                    # a misleading 4010 the client swallows into a lost follow-up.
+                    if verb == "redirect" and agent is None and session.get("running"):
+                        return _queue_correction(rid, session, text)
+                    if _session_compression_in_flight(session):
+                        return _queue_correction(rid, session, text)
+                    return {"status": "redirected"}
+                return correct
+        ''')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "tui_gateway" / "methods_session_interrupt.py"
+            target.parent.mkdir()
+            target.write_text(source)
+            hermes_patches.apply_patch(root, "tui_gateway/methods_session_interrupt.py", "current-turn-controls.patch")
+            queued = []
+            namespace = {
+                "_note_user_input": lambda session: None,
+                "_session_compression_in_flight": lambda session: session.get("compressing", False),
+                "_ok": lambda rid, result: result,
+                "_queue_correction": lambda rid, session, text: queued.append(text) or {"status": "queued"},
+            }
+            exec(compile(target.read_text(), str(target), "exec"), namespace)
+            correct = namespace["outer"]()
+            for session in (
+                {"running": False, "agent": object()},
+                {"running": True, "agent": None},
+                {"running": True, "agent": object(), "compressing": True},
+            ):
+                self.assertEqual(correct({"text": "guidance", "current_turn_only": True}, session)["status"], "rejected")
+            self.assertEqual(queued, [])
+            self.assertEqual(correct({"text": "guidance", "current_turn_only": True},
+                                     {"running": True, "agent": object()})["status"], "redirected")
+            self.assertEqual(correct({"text": "normal correction"}, {"running": True, "agent": None})["status"], "queued")
+            self.assertEqual(queued, ["normal correction"])
+
     def test_patch_is_checked_idempotent_and_preserves_unrelated_content(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

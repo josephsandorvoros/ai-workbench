@@ -478,7 +478,19 @@ class HermesLiveHub:
         if not text or len(text) > 8000:
             raise HermesLiveError("Steer text must be between 1 and 8000 characters")
         live = self.chat(chat_id)
-        return live.call("session.steer", {"session_id": live.session_id, "text": text}, timeout=15)
+        deadline = time.monotonic() + 2
+        while True:
+            result = live.call("session.redirect", {
+                "session_id": live.session_id, "text": text, "current_turn_only": True,
+            }, timeout=max(0.01, deadline - time.monotonic()))
+            if result.get("status") == "redirected":
+                return result
+            if result.get("status") != "rejected":
+                raise HermesLiveError("Hermes did not confirm an active-turn redirect")
+            if not live.running or time.monotonic() >= deadline:
+                raise HermesLiveError("The current turn cannot accept guidance right now; your text has not been sent")
+            # A redirect can land between the tool batch and the next model request.
+            time.sleep(0.05)
 
     def respond(self, chat_id: str, request_id: str, choice: str, all_pending: bool = False) -> None:
         if choice not in _APPROVAL_CHOICES:

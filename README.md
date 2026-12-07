@@ -111,6 +111,15 @@ including stopped or failed turns. Click the heading to expand or collapse it
 at any time; completed and loaded turns start collapsed. The final response stays
 visible, and individual tool details and approval controls are unchanged.
 
+**Steer** redirects the current Hermes model request instead of waiting for the
+next tool step. Terminal tools can yield their running process to Hermes'
+background registry; tools that cannot yield must finish before guidance is
+consumed. Guidance is never silently queued as a new turn: a turn that has ended,
+is still initializing, or is compressing reports a failure and retains your text.
+**Stop** sends Hermes' hard interrupt immediately, including during startup, and
+keeps watching until the turn actually ends. Cancellation failures remain visible
+so you can retry. Stop does not kill the shared Hermes service or undo completed work.
+
 ## Component updates
 
 Open **Terminal -> Versions** and use **Check now**. Hermes Agent and OpenCode have visible **Update** buttons, disabled when current or unsupported. Use those buttons for in-place component updates; upstream `hermes update` is a different command and can refuse Docker installations. Workbench and Sandbox updates require re-pulling the appropriate Workbench images and redeploying through your normal administration process. These actions can interrupt active work; back up persistent data first. See the [deployment guide](deploy/README.md#terminal-and-updates) for runtime recovery and image compatibility limits.

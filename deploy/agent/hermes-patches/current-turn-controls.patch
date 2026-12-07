@@ -1,0 +1,12 @@
+--- a/tui_gateway/methods_session_interrupt.py
++++ b/tui_gateway/methods_session_interrupt.py
+@@ -176,5 +176,9 @@
+         _note_user_input(session)
+         agent = session.get("agent")
++        if params.get("current_turn_only") is True and (
++            not session.get("running") or agent is None or _session_compression_in_flight(session)
++        ):
++            return _ok(rid, {"status": "rejected", "text": text})
+         # Redirect during the turn-build window (running=True, agent None): queue for the next turn instead of
+         # a misleading 4010 the client swallows into a lost follow-up.
+         if verb == "redirect" and agent is None and session.get("running"):

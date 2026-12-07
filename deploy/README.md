@@ -143,9 +143,11 @@ identity initialization emits no backup warning, the intended backup contains
 the expected config, and recovery works using a scratch home without replacing
 the active config.
 
-Workbench also carries two checked Hermes patches: PM environment help now states
+Workbench also carries checked Hermes patches: PM environment help now states
 that exactly one repeatable mode (`--extra` or `--requirement`) is required, and
-the p5 viewer stacks controls above a correctly sized canvas on mobile. CLI
+the p5 viewer stacks controls above a correctly sized canvas on mobile. The live
+chat redirect accepts `current_turn_only` to reject initialization, compression,
+and idle-session queue fallbacks, keeping forced guidance out of later turns. CLI
 argument behavior is unchanged. Patches apply to the image at build time, the
 selected persistent runtime and installed p5 template at startup, and new/selected
 runtimes during updates or rollback. Redeploying with the same data volume therefore

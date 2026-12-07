@@ -2,6 +2,7 @@ import json
 import os
 import queue
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -205,6 +206,81 @@ class HermesLiveHubTests(unittest.TestCase):
         self.assertEqual(hub.sweep_idle(), 1)
         self.assertIn("session.close", fake.methods())
         self.assertTrue(fake.closed)
+
+    def test_steer_redirects_current_turn_and_retries_only_a_transition(self):
+        results = iter([{"status": "rejected"}, {"status": "redirected"}])
+        fake = FakeHermes({"session.redirect": lambda p: next(results)})
+        hub = self.hub(fake)
+        hub.prompt("chat-1", "hello")
+        with unittest.mock.patch("hermes_live.time.sleep"):
+            self.assertEqual(hub.steer("chat-1", "Check the tests")["status"], "redirected")
+        requests = [frame for frame in fake.requests if frame["method"] == "session.redirect"]
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0]["params"], {
+            "session_id": "rt-1", "text": "Check the tests", "current_turn_only": True,
+        })
+        self.assertNotIn("session.steer", fake.methods())
+
+    def test_steer_never_claims_queued_or_idle_guidance_was_delivered(self):
+        for status in ("queued", "rejected"):
+            with self.subTest(status=status):
+                fake = FakeHermes({"session.redirect": lambda p: {"status": status}})
+                hub = self.hub(fake)
+                hub.open("chat-1")
+                with self.assertRaises(hermes_live.HermesLiveError):
+                    hub.steer("chat-1", "Keep this in the current turn")
+                self.assertEqual(fake.methods().count("session.redirect"), 1)
+                self.assertNotIn("prompt.submit", fake.methods())
+
+    def test_steer_transition_retry_has_a_two_second_deadline(self):
+        fake = FakeHermes({"session.redirect": lambda p: {"status": "rejected"}})
+        hub = self.hub(fake)
+        hub.prompt("chat-1", "hello")
+        with unittest.mock.patch("hermes_live.time.monotonic", side_effect=[0, 0, 0, 2]), \
+                unittest.mock.patch("hermes_live.time.sleep") as sleep:
+            with self.assertRaisesRegex(hermes_live.HermesLiveError, "has not been sent"):
+                hub.steer("chat-1", "No later turn")
+        self.assertEqual(fake.methods().count("session.redirect"), 1)
+        sleep.assert_not_called()
+
+    def test_stop_reaches_hermes_before_prompt_acknowledgement(self):
+        submitted = threading.Event()
+
+        class DeferredPromptHermes(FakeHermes):
+            def send(self, text):
+                frame = json.loads(text)
+                if frame.get("method") == "prompt.submit":
+                    self.requests.append(frame)
+                    submitted.set()
+                    return
+                super().send(text)
+
+        fake = DeferredPromptHermes({"session.interrupt": lambda p: {"status": "interrupted"}})
+        hub = self.hub(fake)
+        hub.open("chat-1")
+        errors = []
+
+        def prompt():
+            try:
+                hub.prompt("chat-1", "hello")
+            except Exception as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=prompt)
+        worker.start()
+        try:
+            self.assertTrue(submitted.wait(2))
+            started = time.monotonic()
+            self.assertEqual(hub.interrupt("chat-1"), {"status": "interrupted"})
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertTrue(worker.is_alive())
+            self.assertEqual(fake.requests[-1]["params"], {"session_id": "rt-1"})
+        finally:
+            request = next(frame for frame in fake.requests if frame["method"] == "prompt.submit")
+            fake.inbox.put({"jsonrpc": "2.0", "id": request["id"], "result": {"status": "streaming"}})
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
 
     def test_dropped_connection_reports_error_to_running_turn(self):
         fake = FakeHermes()

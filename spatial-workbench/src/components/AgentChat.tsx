@@ -755,25 +755,18 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
 
   function handleStop() {
     const run = loadActiveHermesRuns()[activeSessionId];
-    if (run?.runId.startsWith("live:")) {
+    if (run?.runId.startsWith("live:") || isGatewayProvider && !run) {
+      stopRequestedRef.current = true;
       setReasoningText("Stopping Hermes...");
-      void hermesLive.interrupt(activeSessionId).catch((error) => setReasoningText(`Stop failed: ${String(error)}`));
+      setSteerMessage("Stop requested for the current turn.");
+      void hermesLive.interrupt(activeSessionId).catch((error) => setSteerMessage(`Stop failed: ${String(error)}. Try Stop again.`));
       return;
     }
     if (run) {
       const endpoint = endpointFor(providerConfig);
       const client = new HermesClient({ baseUrl: endpoint.baseUrl, model: providerConfig.model, apiKey: endpoint.apiKey });
-      abortRef.current?.abort();
-      abortRef.current = null;
-      saveActiveHermesRun(activeSessionId, null);
-      setIsThinking(false);
-      setReasoningText("Stopped watching this Hermes run.");
-      void client.stopRun(run.runId).catch(() => undefined);
-      return;
-    }
-    if (providerConfig.kind === "api" && providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw") {
-      stopRequestedRef.current = true;
       setReasoningText("Stopping Hermes...");
+      void client.stopRun(run.runId).catch((error) => setSteerMessage(`Stop failed: ${String(error)}. Try Stop again.`));
       return;
     }
     abortRef.current?.abort();
@@ -1388,6 +1381,9 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       : `${turn.text ? `${turn.text}\n\n` : ""}${turn.outcome === "interrupted" ? "⏹ Stopped." : `Hermes ${turn.outcome}: ${turn.error}`}`;
     patchMessage(run.assistantId, { content });
     setReasoningText("");
+    if (stopRequestedRef.current) {
+      setSteerMessage(turn.outcome === "interrupted" ? "Stopped." : "The turn ended; Stop did not report an interruption.");
+    }
     if (turn.outcome === "complete") {
       setSteerMessage((current) => current === "Steer queued for the next tool step." ? "Steer delivered." : current);
       setFollowUps(buildFollowUps(content));
@@ -1473,13 +1469,13 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     try {
       if (run.runId.startsWith("live:")) {
         const result = await hermesLive.steer(activeSessionId, text);
-        if (result.status === "rejected") throw new Error("Hermes is not running a turn right now; send it as a message.");
+        if (result.status !== "redirected") throw new Error("Hermes did not confirm an active-turn redirect.");
       } else {
         const result = await client.steerRun(run.runId, text);
         if (!result.accepted) throw new Error("Hermes did not accept the steer.");
       }
       setSteerInput("");
-      setSteerMessage("Steer queued for the next tool step.");
+      setSteerMessage(run.runId.startsWith("live:") ? "Guidance sent to the current turn." : "Steer queued for the next tool step.");
     } catch (error) {
       setSteerMessage(`Steer not sent: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -1701,7 +1697,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           const started = await hermesLive.prompt(activeSessionId, modelPromptText, images);
           const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
           saveActiveHermesRun(activeSessionId, run);
-          if (stopRequestedRef.current) await hermesLive.interrupt(activeSessionId);
+          if (stopRequestedRef.current) handleStop();
           await watchLiveHermesTurn(activeSessionId, run, signal);
           return;
         }
@@ -2245,7 +2241,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               maxLength={2000}
               disabled={steerBusy}
             />
-            <button className="btn secondary small" type="submit" disabled={steerBusy || !steerInput.trim()} title="Queue guidance for the next tool step">
+            <button className="btn secondary small" type="submit" disabled={steerBusy || !steerInput.trim()} title="Redirect the current turn now">
               <Icon name="bolt" size={14} /> Steer
             </button>
           </form>
