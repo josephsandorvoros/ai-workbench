@@ -379,6 +379,78 @@ class HermesLiveHubTests(unittest.TestCase):
             hub.prompt("chat-1", "Do not silently use the old model")
         self.assertNotIn("prompt.submit", fake.methods())
 
+    def test_canonical_model_switch_uses_fresh_revision_and_structured_selection(self):
+        for selection, payload in (
+            ("workbench-alias", {"model": "workbench-alias"}),
+            ("copilot:model-a --session", {"model": "copilot:model-a"}),
+            ("model-a --provider copilot --session", {"model": "model-a", "provider": "copilot"}),
+        ):
+            with self.subTest(selection=selection):
+                def canonical_only(params):
+                    raise hermes_live.HermesLiveError("use_session_mutation_model", 4001, "use_session_mutation_model")
+
+                fake = FakeHermes({
+                    "config.set": canonical_only,
+                    "session.resume": lambda p: {"session_id": "rt-1", "revision": 7, "execution_generation": 3},
+                    "session.mutate": lambda p: {"session_id": "rt-1", "operation": "model", "revision": 8},
+                })
+                hub = self.hub(fake, model_selection=lambda: selection)
+                hub.prompt("chat-1", "Hello")
+                mutation = next(frame["params"] for frame in fake.requests if frame["method"] == "session.mutate")
+                self.assertEqual(mutation, {
+                    "session_id": "rt-1", "request_id": mutation["request_id"],
+                    "expected_revision": 7, "expected_generation": 3, "operation": "model", "payload": payload,
+                })
+                self.assertTrue(mutation["request_id"])
+                self.assertEqual(hub._chats["chat-1"].model_selection, selection)
+                self.assertLess(fake.methods().index("session.mutate"), fake.methods().index("prompt.submit"))
+
+    def test_canonical_model_switch_never_submits_after_an_unconfirmed_mutation(self):
+        for response, error in (
+            ({"confirm_required": True, "confirm_message": "Confirm model"}, "Confirm model"),
+            ({"status": "deferred"}, "deferred"),
+            ({"session_id": "rt-1", "operation": "model", "revision": 7}, "did not confirm"),
+            ({"session_id": "other", "operation": "model", "revision": 8}, "did not confirm"),
+        ):
+            with self.subTest(response=response):
+                def canonical_only(params):
+                    raise hermes_live.HermesLiveError("use_session_mutation_model", 4001, "use_session_mutation_model")
+
+                fake = FakeHermes({
+                    "config.set": canonical_only,
+                    "session.resume": lambda p: {"session_id": "rt-1", "revision": 7, "execution_generation": 3},
+                    "session.mutate": lambda p: response,
+                })
+                hub = self.hub(fake, model_selection=lambda: "workbench-alias")
+                with self.assertRaisesRegex(hermes_live.HermesLiveError, error):
+                    hub.prompt("chat-1", "Do not use the old model")
+                self.assertNotIn("prompt.submit", fake.methods())
+                self.assertIsNone(hub._chats["chat-1"].model_selection)
+
+    def test_model_switch_does_not_bypass_authority_refusals(self):
+        for method, reason in (
+            ("config.set", "permission_denied"),
+            ("session.mutate", "revision_conflict"),
+            ("session.mutate", "stale_generation"),
+        ):
+            with self.subTest(method=method, reason=reason):
+                def config_set(params):
+                    refusal = reason if method == "config.set" else "use_session_mutation_model"
+                    raise hermes_live.HermesLiveError(refusal, 4001, refusal)
+
+                def mutate(params):
+                    raise hermes_live.HermesLiveError(reason, 4001, reason)
+
+                fake = FakeHermes({
+                    "config.set": config_set, "session.mutate": mutate,
+                    "session.resume": lambda p: {"session_id": "rt-1", "revision": 7, "execution_generation": 3},
+                })
+                with self.assertRaisesRegex(hermes_live.HermesLiveError, reason):
+                    self.hub(fake, model_selection=lambda: "workbench-alias").prompt("chat-1", "Do not submit")
+                self.assertNotIn("prompt.submit", fake.methods())
+                if method == "config.set":
+                    self.assertNotIn("session.mutate", fake.methods())
+
     def test_idle_chats_are_evicted_and_closed(self):
         fake = FakeHermes()
         hub = self.hub(fake, idle_seconds=0)
@@ -462,6 +534,55 @@ class HermesLiveHubTests(unittest.TestCase):
             worker.join(timeout=2)
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
+
+    def test_canonical_stop_uses_fresh_generation_and_holds_queued_inputs(self):
+        snapshots = iter((
+            {"session_id": "rt-1", "execution_generation": 1},
+            {"session_id": "rt-1", "execution_generation": 4, "queue_held": False},
+        ))
+        fake = FakeHermes({
+            "session.resume": lambda p: next(snapshots),
+            "session.interrupt": lambda p: {"execution_generation": p["execution_generation"], "execution_state": "idle"},
+        })
+        hub = self.hub(fake)
+        hub.open("chat-1")
+        hub.interrupt("chat-1")
+        self.assertEqual(fake.requests[-1]["params"], {
+            "session_id": "rt-1", "execution_generation": 4, "hold_queue": True,
+        })
+
+    def test_canonical_steer_retries_only_explicitly_undelivered_text_in_the_same_generation(self):
+        replies = iter(({"status": "rejected", "delivered": False}, {"status": "redirected"}))
+        fake = FakeHermes({
+            "session.resume": lambda p: {"session_id": "rt-1", "execution_generation": 3},
+            "session.redirect": lambda p: next(replies),
+        })
+        hub = self.hub(fake)
+        hub.prompt("chat-1", "Hello")
+        with unittest.mock.patch("hermes_live.time.sleep"):
+            self.assertEqual(hub.steer("chat-1", "Change course")["status"], "redirected")
+        calls = [frame["params"] for frame in fake.requests if frame["method"] == "session.redirect"]
+        self.assertEqual(calls, [{"session_id": "rt-1", "execution_generation": 3, "text": "Change course"}] * 2)
+        self.assertEqual(fake.methods().count("session.resume"), 2)
+
+    def test_canonical_steer_does_not_repeat_an_ambiguous_delivery_or_target_a_new_generation(self):
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                def redirect(params):
+                    if stale:
+                        raise hermes_live.HermesLiveError("stale_generation", 4001, "stale_generation")
+                    return {"status": "rejected"}
+
+                fake = FakeHermes({
+                    "session.resume": lambda p: {"session_id": "rt-1", "execution_generation": 3},
+                    "session.redirect": redirect,
+                })
+                hub = self.hub(fake)
+                hub.prompt("chat-1", "Hello")
+                with self.assertRaises(hermes_live.HermesLiveError):
+                    hub.steer("chat-1", "Only this turn")
+                self.assertEqual(fake.methods().count("session.redirect"), 1)
+                self.assertEqual(fake.methods().count("session.resume"), 2)
 
     def test_dropped_connection_reports_error_to_running_turn(self):
         fake = FakeHermes()

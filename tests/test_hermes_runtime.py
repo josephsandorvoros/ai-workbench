@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from hermes_runtime import DISCORD_CHECK, PM_CHECK, PM_INSTALL_DISCORD, PM_METADATA, RuntimeManager, UPSTREAM, atomic_json, supervise
+from hermes_runtime import DISCORD_CHECK, MCP_CHECK, PM_CHECK, PM_INSTALL_EXTRAS, PM_METADATA, RuntimeManager, UPSTREAM, atomic_json, supervise
 
 
 class HermesRuntimeTests(unittest.TestCase):
@@ -141,17 +141,22 @@ sys.path.insert(0, str(root))
 from pm.environments import record
 if sys.argv[1:] == ['install', 'ffmpeg', 'npm']:
     (root / 'prepared-tools').write_text('ffmpeg,npm')
-elif sys.argv[1:] == ['install', '--extra', 'discord']:
+elif sys.argv[1:] in (['install', '--extra', 'all'], ['install', '--extra', 'all', '--extra', 'discord']):
     assert (root / 'prepared-tools').read_text() == 'ffmpeg,npm'
     selection = record(root)
     generation = selection.parent / 'environments' / 'discord'
     venv.EnvBuilder(with_pip=False).create(generation)
     site = next(generation.glob('lib/python*/site-packages'))
     (site / 'hermes.pth').write_text(str(root))
-    (site / 'discord/ext').mkdir(parents=True)
-    (site / 'discord/__init__.py').write_text('class Message: pass\\nclass Intents: pass\\n')
-    (site / 'discord/ext/__init__.py').touch()
-    (site / 'discord/ext/commands.py').touch()
+    (site / 'mcp/client').mkdir(parents=True)
+    (site / 'mcp/__init__.py').write_text('class ClientSession: pass\\nclass StdioServerParameters: pass\\n')
+    (site / 'mcp/client/__init__.py').touch()
+    (site / 'mcp/client/stdio.py').write_text('def stdio_client(): pass\\n')
+    if 'discord' in sys.argv:
+        (site / 'discord/ext').mkdir(parents=True)
+        (site / 'discord/__init__.py').write_text('class Message: pass\\nclass Intents: pass\\n')
+        (site / 'discord/ext/__init__.py').touch()
+        (site / 'discord/ext/commands.py').touch()
     selection.write_text(json.dumps(str(generation)))
     shutil.rmtree(root / '.venv')
 elif sys.argv[1:] != ['--help']:
@@ -186,7 +191,6 @@ elif sys.argv[1:] != ['--help']:
             manager = RuntimeManager(root / "data", {
                 "WORKBENCH_HERMES_MANAGED": "1", "HERMES_IMAGE_DIR": str(image),
                 "HERMES_IMAGE_PYTHON": sys.executable, "PATH": os.environ["PATH"],
-                "DISCORD_BOT_TOKEN": "fixture-token",
             })
             commands = []
             original_run = manager._run
@@ -228,6 +232,14 @@ elif sys.argv[1:] != ['--help']:
             self.assertTrue(manager.runtime_available(release))
             self.assertEqual(before_locks, [(target / name).read_bytes() for name in ("uv.lock", "pm/uv.lock")])
             self.assertTrue(any(PM_CHECK in command for command in commands))
+            self.assertTrue(any(PM_INSTALL_EXTRAS in command for command in commands))
+            site = next(Path(launch[0]).parent.parent.glob("lib/python*/site-packages"))
+            mcp = site / "mcp"
+            mcp.rename(site / "mcp-unavailable")
+            try:
+                self.assertFalse(manager.runtime_available(release))
+            finally:
+                (site / "mcp-unavailable").rename(mcp)
             self.assertEqual((target / "prepared-tools").read_text(), "ffmpeg,npm")
             with patch.dict(os.environ, {**manager.env, "HERMES_HOME": str(manager.home)}), \
                     patch("hermes_runtime.os.execve") as execute:
@@ -358,8 +370,9 @@ elif sys.argv[1:] != ['--help']:
                 release = manager.prepare("v1.2.3")
             self.assertTrue((manager.root / "releases" / release / "workbench-release.json").is_file())
             self.assertEqual(manager.selection()["current"], "image")
-            self.assertIn("import hermes_cli.main; import gateway.run", commands[-3])
-            self.assertIn(DISCORD_CHECK, commands[-2])
+            self.assertIn("import hermes_cli.main; import gateway.run", commands[-4])
+            self.assertIn(DISCORD_CHECK, commands[-3])
+            self.assertIn(MCP_CHECK, commands[-2])
             sync_command = next(command for command in commands if command[:2] == ["uv", "sync"])
             self.assertEqual([sync_command[i + 1] for i, arg in enumerate(sync_command) if arg == "--extra"],
                              ["all", "discord"])
@@ -380,6 +393,24 @@ elif sys.argv[1:] != ['--help']:
                     (target / ".git/HEAD").write_text("a" * 40)
                     (target / "uv.lock").touch()
                 if DISCORD_CHECK in command:
+                    raise subprocess.CalledProcessError(1, command)
+
+            with patch.object(manager, "_run", side_effect=run), self.assertRaises(subprocess.CalledProcessError):
+                manager.prepare("v1.2.3")
+            self.assertEqual(manager.selection()["current"], "image")
+            self.assertEqual(list((manager.root / "releases").iterdir()), [])
+
+    def test_mcp_import_failure_rejects_release_before_selection(self):
+        with tempfile.TemporaryDirectory() as home:
+            manager = self.manager(home)
+
+            def run(command, cwd=None, timeout=None, runtime=None):
+                if command[:2] == ["git", "clone"]:
+                    target = Path(command[-1])
+                    (target / ".git").mkdir(parents=True)
+                    (target / ".git/HEAD").write_text("a" * 40)
+                    (target / "uv.lock").touch()
+                if MCP_CHECK in command:
                     raise subprocess.CalledProcessError(1, command)
 
             with patch.object(manager, "_run", side_effect=run), self.assertRaises(subprocess.CalledProcessError):
@@ -409,9 +440,9 @@ elif sys.argv[1:] != ['--help']:
             self.assertIn("missing SDK", log.read_text())
             self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
-    def test_discord_preparation_skips_current_tools_and_stops_on_tool_failure(self):
+    def test_feature_preparation_keeps_full_tool_extras_and_stops_on_tool_failure(self):
         for missing, result, expected in (
-            ({}, 0, [["install", "--extra", "discord"]]),
+            ({}, 0, [["install", "--extra", "all", "--extra", "discord"]]),
             ({"ripgrep": "outdated"}, 7, [["install", "ripgrep"]]),
         ):
             with self.subTest(missing=missing):
@@ -425,7 +456,7 @@ elif sys.argv[1:] != ['--help']:
                 runtime = SimpleNamespace(run_cli=run_cli)
                 with patch.dict(sys.modules, {"pm": SimpleNamespace(), "pm.install": install, "pm.runtime": runtime}):
                     with self.assertRaises(SystemExit) as exit_code:
-                        exec(PM_INSTALL_DISCORD, {})
+                        exec(PM_INSTALL_EXTRAS, {})
                 self.assertEqual(exit_code.exception.code, result)
                 self.assertEqual(calls, expected)
 

@@ -115,14 +115,18 @@ including stopped or failed turns. Click the heading to expand or collapse it
 at any time; completed and loaded turns start collapsed. The final response stays
 visible, and individual tool details and approval controls are unchanged.
 
-**Steer** redirects the current Hermes model request instead of waiting for the
+While Hermes is running, type guidance into the normal message composer and press
+Enter (or its lightning-bolt send button). Accepted guidance appears in the chat;
+failed guidance stays in the composer. **Steer** redirects the current Hermes model request instead of waiting for the
 next tool step. Terminal tools can yield their running process to Hermes'
 background registry; tools that cannot yield must finish before guidance is
 consumed. Guidance is never silently queued as a new turn: a turn that has ended,
 is still initializing, or is compressing reports a failure and retains your text.
-**Stop** sends Hermes' hard interrupt immediately, including during startup, and
+**Stop**, beside Send in the composer, sends Hermes' hard interrupt, including during startup, and
 keeps watching until the turn actually ends. Cancellation failures remain visible
 so you can retry. Stop does not kill the shared Hermes service or undo completed work.
+Hermes 1.0 controls are fenced to a freshly read execution generation, so they cannot
+accidentally affect a later turn; ambiguous steering acknowledgements are never retried.
 
 ## Component updates
 

@@ -35,6 +35,7 @@ site = Path(sysconfig.get_path("purelib"))
 """
 
 DISCORD_CHECK = "import discord; from discord import Message, Intents; from discord.ext import commands"
+MCP_CHECK = "from mcp import ClientSession, StdioServerParameters; from mcp.client.stdio import stdio_client"
 
 PM_CHECK = """
 from pathlib import Path
@@ -44,7 +45,7 @@ command = runtime_command(Path.cwd() / 'pm/launch.py', ['--help'], bootstrap=Fal
 subprocess.run(command, env=runtime_environment(), check=True)
 """
 
-PM_INSTALL_DISCORD = """
+PM_INSTALL_EXTRAS = """
 import sys
 from pm.install import drift
 from pm.runtime import run_cli
@@ -54,7 +55,7 @@ if missing:
     result = run_cli(['install', *missing])
     if result:
         sys.exit(result)
-sys.exit(run_cli(['install', '--extra', 'discord']))
+sys.exit(run_cli(['install', '--extra', 'all', '--extra', 'discord']))
 """
 
 SELECTED_PYTHON = """
@@ -224,6 +225,7 @@ class RuntimeManager:
             if not isinstance(packaged, str) or not Path(packaged).is_absolute():
                 return False
             commands.append([command[0], "-c", PM_CHECK])
+            commands.append([command[0], "-c", MCP_CHECK])
             if self.discord_enabled():
                 commands.append([command[0], "-c", DISCORD_CHECK])
         for command in commands:
@@ -324,15 +326,15 @@ class RuntimeManager:
             if (target / "pm/runtime.py").is_file():
                 self.progress("running", "Validating the packaged PM runtime before dependency installation")
                 self.prepare_pm_runtime(target, image_python)
-                if self.discord_enabled():
-                    self.progress("running", "Installing Discord in the gateway's managed dependency environment")
-                    self._run([str(target / ".venv/bin/python"), "-c", PM_INSTALL_DISCORD],
-                              cwd=target, runtime=target, timeout=1800)
+                self.progress("running", "Installing full Hermes tool dependencies in the gateway's managed environment")
+                self._run([str(target / ".venv/bin/python"), "-c", PM_INSTALL_EXTRAS],
+                          cwd=target, runtime=target, timeout=1800)
             self.progress("running", "Checking the staged Hermes runtime")
             launch = self.runtime_command(target, ["--version"])
             python = launch[0] if (target / "pm/environments.py").is_file() else str(target / ".venv/bin/python")
             self._run([python, "-c", "import hermes_cli.main; import gateway.run"], cwd=target, runtime=target)
             self._run([python, "-c", DISCORD_CHECK], cwd=target, runtime=target)
+            self._run([python, "-c", MCP_CHECK], cwd=target, runtime=target)
             self._run(launch, cwd=target, runtime=target)
             atomic_json(target / "workbench-release.json", {"tag": tag, "commit": commit, "installed_at": time.time()})
             return release_name

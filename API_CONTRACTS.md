@@ -86,6 +86,10 @@ This document is the active contract reference for the AI Workbench companion AP
 
 Session lookup accepts both legacy Hermes missing-session code `4007` and Hermes 1.0's authority refusal `4001` with `data.reason: "not_found"` before creating a replacement seeded with the supplied history. Other authority/storage failures are surfaced, not treated as missing chats. Absolute inference API URLs use the companion provider proxy even without a key, avoiding HTTPS mixed-content and CORS failures during model discovery.
 
+When Hermes refuses `config.set model` with `use_session_mutation_model`, Workbench reads a fresh session revision/generation and uses the canonical `session.mutate` model operation. Configured providers and custom API aliases use the same session-scoped path. A committed receipt is required before submitting a prompt; confirmations, deferred changes, and revision/authorization failures are not treated as successful model changes.
+
+Canonical Stop and Steer read the current `execution_generation` before sending their controls. Steer targets that same generation across any safe retry and does not send the legacy `current_turn_only` field; an ambiguous rejection is never retried. Stop holds queued inputs when the owner advertises `queue_held`. The browser recognizes canonical `message.complete` status `cancelled` as interrupted.
+
 ### Canvas Spreadsheets And Slide Decks
 
 Items created through the Canvas agent creation endpoints include `created_by_ai: true` in document responses; the server retains it across later saves. The browser uses it to detect new agent-created items for the active chat without reopening older items on page load. Ordinary editor-created documents do not receive this marker.

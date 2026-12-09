@@ -376,7 +376,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       notice: subagents?.notice || "",
     });
   }, [activeSessionId, isThinking, liveActivity, subagentActivity, onHermesActivityChange]);
-  const [steerInput, setSteerInput] = useState("");
   const [steerBusy, setSteerBusy] = useState(false);
   const [steerMessage, setSteerMessage] = useState<string | null>(null);
   const [showSavedChats, setShowSavedChats] = useState(false);
@@ -1204,7 +1203,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     setMessages([]);
     setInput("");
     setReasoningText("");
-    setSteerInput("");
     setSteerMessage(null);
     setShowSavedChats(false);
   }
@@ -1219,7 +1217,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     setMessages(session.messages);
     setInput("");
     setReasoningText("");
-    setSteerInput("");
     setSteerMessage(null);
     setShowSavedChats(false);
   }
@@ -1348,11 +1345,17 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     return () => controller.abort();
   }, [activeSessionId, providerConfig.kind, providerConfig.baseUrl, providerConfig.model]);
 
-  async function handleSteer(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = steerInput.trim();
+  async function handleSteer(text: string) {
+    if (steerBusy) return;
     const run = loadActiveHermesRuns()[activeSessionId];
-    if (!run || !text) return;
+    if (!run) {
+      setSteerMessage("Hermes is still starting. Your guidance is ready in the composer; try again once the turn starts.");
+      return;
+    }
+    if (pendingAttachments.length || contextChips.length) {
+      setSteerMessage("Guidance is text-only. Remove attachments and context, or wait until the current turn finishes.");
+      return;
+    }
     const endpoint = endpointFor(providerConfig);
     const client = new HermesClient({ baseUrl: endpoint.baseUrl, model: providerConfig.model, apiKey: endpoint.apiKey });
     setSteerBusy(true);
@@ -1365,7 +1368,15 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         const result = await client.steerRun(run.runId, text);
         if (!result.accepted) throw new Error("Hermes did not accept the steer.");
       }
-      setSteerInput("");
+      const timestamp = Date.now();
+      const guidance: ChatMessage = { id: `steer-${timestamp}`, role: "user", content: text, timestamp };
+      setMessages((current) => {
+        const index = current.findIndex((message) => message.id === run.assistantId);
+        const next = [...current];
+        next.splice(index < 0 ? next.length : index, 0, guidance);
+        return next;
+      });
+      setInput((current) => current.trim() === text ? "" : current);
       setSteerMessage(run.runId.startsWith("live:") ? "Guidance sent to the current turn." : "Steer queued for the next tool step.");
     } catch (error) {
       setSteerMessage(`Steer not sent: ${error instanceof Error ? error.message : String(error)}`);
@@ -1412,7 +1423,16 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   async function sendMessage(overrideText?: string) {
     const attachments = overrideText === undefined ? pendingAttachments : [];
     const rawText = (overrideText ?? input).trim() || (attachments.length > 0 ? "Please look at the attached files." : "");
-    if (!rawText || isThinking || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech) return;
+    if (!rawText || steerBusy || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech) return;
+    if (isThinking) {
+      if (rawText.toLowerCase() === "/stop") {
+        handleStop();
+        setInput("");
+      } else {
+        await handleSteer(rawText);
+      }
+      return;
+    }
     const previous = messages.flatMap(message => message.role === "user" || message.role === "assistant"
       ? [{ role: message.role, content: message.content }] : []);
 
@@ -1878,21 +1898,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           {!canvasContext.detail && !canvasContext.documentId ? " · workspace name only" : ""}
           {canvasContext.documentId && " · editing uses Hermes Workbench tools"}
         </div>}
-        {isThinking && loadActiveHermesRuns()[activeSessionId] ? (
-          <form className="agent-chat-steer" onSubmit={(event) => void handleSteer(event)}>
-            <input
-              aria-label="Steer running agent"
-              value={steerInput}
-              onChange={(event) => setSteerInput(event.target.value)}
-              placeholder="Add guidance"
-              maxLength={2000}
-              disabled={steerBusy}
-            />
-            <button className="btn secondary small" type="submit" disabled={steerBusy || !steerInput.trim()} title="Redirect the current turn now">
-              <Icon name="bolt" size={14} /> Steer
-            </button>
-          </form>
-        ) : null}
         {steerMessage && <p className="agent-chat-steer-status" role="status">{steerMessage}</p>}
         {slashMenuOpen && (
           <div className="slash-menu" role="listbox" aria-label="Slash commands" ref={menuRef}>
@@ -1985,7 +1990,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             ref={inputRef}
             className="agent-chat-input"
             rows={2}
-            placeholder={mobileChat ? "Message the agent…" : "Message the agent… (type / for commands, @ for context, Shift+Enter for newline)"}
+            placeholder={isThinking ? "Guide the running agent… (Enter to send, Shift+Enter for newline)" : mobileChat ? "Message the agent…" : "Message the agent… (type / for commands, @ for context, Shift+Enter for newline)"}
             value={input}
             readOnly={speechEngine === "browser" && (isStartingSpeech || isRecordingSpeech)}
             onChange={(event) => setInput(event.target.value)}
@@ -2024,10 +2029,11 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               className="agent-chat-send"
               type="button"
               onClick={() => void sendMessage()}
-              disabled={(!input.trim() && pendingAttachments.length === 0) || isThinking || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech}
-              aria-label="Send message"
+              disabled={(!input.trim() && pendingAttachments.length === 0) || steerBusy || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech}
+              aria-label={isThinking ? "Send guidance" : "Send message"}
+              title={isThinking ? "Redirect the current turn with this guidance" : "Send message"}
             >
-              ↑
+              {isThinking ? <Icon name="bolt" size={16} /> : "↑"}
             </button>
           </div>
           <div className="agent-chat-speech-controls" aria-label="Voice chat controls">

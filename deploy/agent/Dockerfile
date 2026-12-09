@@ -32,7 +32,7 @@ COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/ai-workbench/
 COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /usr/local/bin/uv
 RUN uv --version \
     && uv pip install --python /opt/hermes/.venv/bin/python PyYAML==6.0.3 \
-    && /opt/hermes/.venv/bin/python -c "import yaml"
+    && /opt/hermes/.venv/bin/python -c "import yaml; from mcp import ClientSession, StdioServerParameters; from mcp.client.stdio import stdio_client; from mcp.server.lowlevel import Server"
 
 RUN npm install -g --prefix /usr/local --allow-scripts=opencode-ai "opencode-ai@${OPENCODE_VERSION}" \
     && npm cache clean --force \

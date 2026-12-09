@@ -31,6 +31,8 @@ Hermes decides which actions need approval from its own `approvals` settings. Wo
 
 **Stop** interrupts the current Hermes turn for every inference connection. Clearing a conversation does not undo files or commands that already ran.
 
+While Hermes runs, use the same message composer to send text guidance with Enter or the lightning-bolt button. Accepted guidance appears in the conversation; an error keeps your draft so you can retry. Guidance does not start a separate turn. Attachments and context chips are for new messages after the current turn finishes. Stop remains beside Send, and `/stop` also works while a turn is running.
+
 Each chat keeps one live Hermes session, like a Discord channel: slash commands (`/model`, `/usage`, `/compress`, `/<skill-name>`, ...) and messages reach the same agent. `/new`, `/clear`, `/stop`, and `/provider` stay Workbench commands. A chat's agent closes after 30 idle minutes and is rebuilt from history on the next message; reloading the page mid-turn picks the turn back up. Existing API chats seed their text history when first opened in Hermes. Pending native requests can be restored even without a saved active-turn marker.
 
 Official Hermes desktop window reading, preview-pane actions, terminal-pane reading, and tours are not implemented by Workbench. Requests for these capabilities show an explicit warning. Workbench Canvas and project tools use the configured Workbench MCP server; their sandbox protections are unchanged.

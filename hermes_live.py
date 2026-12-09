@@ -15,6 +15,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -182,6 +183,7 @@ class LiveChat:
         self._early_requests: dict[str, dict] = {}
         self.declines_not_shown = False
         self.model_selection: str | None = None
+        self.canonical_controls = False
         self._reader = threading.Thread(target=self._read_loop, name=f"hermes-live-{chat_id[:24]}", daemon=True)
         self._reader.start()
 
@@ -472,6 +474,7 @@ class HermesLiveHub:
                 if live.stored_session_id:
                     self._remember(chat_id, live.stored_session_id)
             live.session_id = str(resumed.get("session_id") or "")
+            live.canonical_controls = type(resumed.get("execution_generation")) is int
             if not live.session_id:
                 raise HermesLiveError("Hermes did not open a session for this chat")
             live.info = resumed.get("info") if isinstance(resumed.get("info"), dict) else {}
@@ -549,13 +552,37 @@ class HermesLiveHub:
             return
         if live.running:
             raise HermesLiveError("Wait for the current Hermes turn before changing its model")
-        result = live.call("config.set", {"session_id": live.session_id, "key": "model",
-                                         "value": selection, "scope": "session"}, timeout=90)
+        canonical = False
+        try:
+            result = live.call("config.set", {"session_id": live.session_id, "key": "model",
+                                             "value": selection, "scope": "session"}, timeout=90)
+        except HermesLiveError as exc:
+            if exc.code != 4001 or exc.reason != "use_session_mutation_model":
+                raise
+            canonical = True
+            snapshot = live.call("session.resume", {"session_id": live.session_id}, timeout=60)
+            revision, generation = snapshot.get("revision"), snapshot.get("execution_generation")
+            if type(revision) is not int or type(generation) is not int:
+                raise HermesLiveError("Hermes did not return the session revision for its model change")
+            model, separator, provider = selection.removesuffix(" --session").partition(" --provider ")
+            payload = {"model": model}
+            if separator:
+                payload["provider"] = provider
+            result = live.call("session.mutate", {
+                "session_id": live.session_id, "request_id": uuid.uuid4().hex,
+                "expected_revision": revision, "expected_generation": generation,
+                "operation": "model", "payload": payload,
+            }, timeout=90)
         if result.get("confirm_required"):
             raise HermesLiveError(str(result.get("confirm_message") or "Confirm this model using /model in Hermes"))
-        if result.get("deferred"):
+        if result.get("deferred") or result.get("status") == "deferred":
             raise HermesLiveError("Hermes deferred the model change; wait for the current turn to finish")
-        if not result.get("value"):
+        if canonical:
+            confirmed = (result.get("session_id") == live.session_id and result.get("operation") == "model"
+                         and type(result.get("revision")) is int and result["revision"] > revision)
+        else:
+            confirmed = bool(result.get("value"))
+        if not confirmed:
             raise HermesLiveError("Hermes did not confirm the selected model")
         self._remember(live.chat_id, live.stored_session_id, selection)
         live.model_selection = selection
@@ -617,24 +644,39 @@ class HermesLiveHub:
             return self._run_command(live, target_name, " ".join(filter(None, [target_arg, arg])), 1)
         return normalize_command_result(result)
 
+    def _control_params(self, live: LiveChat, *, stop: bool = False) -> dict:
+        params = {"session_id": live.session_id}
+        if live.canonical_controls:
+            snapshot = live.call("session.resume", params, timeout=15)
+            generation = snapshot.get("execution_generation")
+            if type(generation) is not int:
+                raise HermesLiveError("Hermes did not return the active execution generation")
+            params["execution_generation"] = generation
+            if stop and "queue_held" in snapshot:
+                params["hold_queue"] = True
+        return params
+
     def interrupt(self, chat_id: str) -> dict:
         live = self.chat(chat_id)
-        return live.call("session.interrupt", {"session_id": live.session_id}, timeout=15)
+        return live.call("session.interrupt", self._control_params(live, stop=True), timeout=15)
 
     def steer(self, chat_id: str, text: str) -> dict:
         text = str(text or "").strip()
         if not text or len(text) > 8000:
             raise HermesLiveError("Steer text must be between 1 and 8000 characters")
         live = self.chat(chat_id)
+        params = {**self._control_params(live), "text": text}
+        if not live.canonical_controls:
+            params["current_turn_only"] = True
         deadline = time.monotonic() + 2
         while True:
-            result = live.call("session.redirect", {
-                "session_id": live.session_id, "text": text, "current_turn_only": True,
-            }, timeout=max(0.01, deadline - time.monotonic()))
+            result = live.call("session.redirect", params, timeout=max(0.01, deadline - time.monotonic()))
             if result.get("status") == "redirected":
                 return result
             if result.get("status") != "rejected":
                 raise HermesLiveError("Hermes did not confirm an active-turn redirect")
+            if live.canonical_controls and result.get("delivered") is not False:
+                raise HermesLiveError("Hermes could not confirm guidance delivery; it has not been retried")
             if not live.running or time.monotonic() >= deadline:
                 raise HermesLiveError("The current turn cannot accept guidance right now; your text has not been sent")
             # A redirect can land between the tool batch and the next model request.

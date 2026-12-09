@@ -225,7 +225,8 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
       return updateSubagent(turn, event.type, p);
     case "message.complete": {
       const status = str(p.status);
-      const outcome = status === "error" ? "error" : status === "interrupted" ? "interrupted" : "complete";
+      const outcome = status === "error" ? "error"
+        : status === "interrupted" || status === "cancelled" || p.outcome === "interrupted" ? "interrupted" : "complete";
       const finalText = typeof p.text === "string" ? p.text : "";
       return {
         ...turn,

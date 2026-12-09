@@ -824,25 +824,6 @@ h3 {
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.agent-chat-steer {
-  align-items: center;
-  display: flex;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-.agent-chat-steer input {
-  background: var(--terminal-bg);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--border-radius-sm);
-  color: var(--color-text-primary);
-  flex: 1;
-  font: inherit;
-  font-size: var(--font-size-sm);
-  min-width: 0;
-  padding: var(--space-sm);
-}
-
 .agent-chat-steer-status {
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);

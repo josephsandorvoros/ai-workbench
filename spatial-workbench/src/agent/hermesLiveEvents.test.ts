@@ -115,6 +115,7 @@ describe("applyHermesEvent", () => {
 
   it("reports interrupted, error and lost outcomes", () => {
     assert.equal(run([["message.complete", { status: "interrupted" }]]).outcome, "interrupted");
+    assert.equal(run([["message.complete", { status: "cancelled", outcome: "interrupted" }]]).outcome, "interrupted");
     const failed = run([["message.complete", { status: "error", error: "provider down" }]]);
     assert.equal(failed.outcome, "error");
     assert.equal(failed.error, "provider down");
