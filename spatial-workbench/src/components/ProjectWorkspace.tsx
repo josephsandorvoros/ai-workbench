@@ -654,7 +654,6 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
         modifiedTs: result.modified_ts,
         sizeBytes: result.size_bytes,
       });
-      setShowBrowser(false);
       setEditorContent(result.content || "");
       setDirty(false);
       setImageEditing(false);
@@ -907,12 +906,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
   }, []);
 
   useEffect(() => {
-    if (!openFileRequest) return;
-    if (openFileRequest.path === openFile?.path) {
-      setShowBrowser(false);
-    } else {
-      void openWorkspaceFile(openFileRequest.path);
-    }
+    if (!openFileRequest || openFileRequest.path === openFile?.path) return;
+    void openWorkspaceFile(openFileRequest.path);
   }, [openFileRequest]);
 
   useEffect(() => {

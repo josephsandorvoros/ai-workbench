@@ -2,6 +2,8 @@
 
 Open **Projects**. The file tree stays rooted in the workspace; expand folders, including `artifacts/` and `jobs/`, to browse their contents. The file tree refreshes automatically without reloading the page or resetting chat. Paths belong to the agent host or its mounted workspace, not your desktop computer.
 
+Opening or switching files keeps the file tree visible and folders expanded. **Focus file** hides the tree only when you choose it; **Browse files** brings it back.
+
 HTML and Markdown open in a rendered **View**; use **Edit** for their source. JSON has a formatted read-only view and an explicit **Format JSON** action in Edit mode. Images have Fit/Actual size controls. PDFs, audio, and video use browser-supported previews; unsupported or oversized files remain downloadable.
 
 For an image, **Edit image** provides a pen and a crop rectangle in pixels. **Save PNG copy** writes a new file alongside the original; it never overwrites it. Editing is limited to 16 megapixels and the PNG copy to 10 MB. Animation and layers are flattened. Ask Hermes in chat to generate or edit images using its configured image tools or ComfyUI skill; support depends on that provider and its access to the workspace, and results may need to be opened manually.
