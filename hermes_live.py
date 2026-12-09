@@ -49,9 +49,10 @@ _FORWARDED_EVENTS = {
 class HermesLiveError(ValueError):
     """A safe, user-facing failure from the live Hermes bridge."""
 
-    def __init__(self, message: str, code: int | None = None):
+    def __init__(self, message: str, code: int | None = None, reason: str | None = None):
         super().__init__(message)
         self.code = code
+        self.reason = reason
 
 
 def _validate_history(messages: list[dict] | None) -> None:
@@ -211,8 +212,11 @@ class LiveChat:
         error = frame.get("error")
         if isinstance(error, dict):
             code = error.get("code")
+            data = error.get("data")
+            reason = data.get("reason") if isinstance(data, dict) else None
             raise HermesLiveError(str(error.get("message") or f"Hermes {method} failed"),
-                                  code if isinstance(code, int) else None)
+                                  code if isinstance(code, int) else None,
+                                  reason if isinstance(reason, str) else None)
         result = frame.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -458,7 +462,7 @@ class HermesLiveHub:
                 resumed = live.call("session.resume", {"session_id": stored}, timeout=60)
                 live.stored_session_id = str(resumed.get("session_key") or resumed.get("resumed") or stored)
             except HermesLiveError as exc:
-                if exc.code != _SESSION_NOT_FOUND:
+                if exc.code != _SESSION_NOT_FOUND and not (exc.code == 4001 and exc.reason == "not_found"):
                     raise
                 create: dict = {"cwd": self.cwd} if self.cwd else {}
                 if messages:

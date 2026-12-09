@@ -43,7 +43,10 @@ class FakeHermes:
         try:
             result = handler(frame["params"])
         except hermes_live.HermesLiveError as exc:
-            self.inbox.put({"jsonrpc": "2.0", "id": frame["id"], "error": {"code": exc.code, "message": str(exc)}})
+            self.inbox.put({"jsonrpc": "2.0", "id": frame["id"], "error": {
+                "code": exc.code, "message": str(exc),
+                **({"data": {"reason": exc.reason}} if exc.reason is not None else {}),
+            }})
             return
         self.inbox.put({"jsonrpc": "2.0", "id": frame["id"], "result": result})
 
@@ -115,6 +118,33 @@ class HermesLiveHubTests(unittest.TestCase):
         self.assertEqual(json.loads(self.map_path.read_text()), {"chat-2": "20261008_abc"})
         self.assertEqual(hub.stored_session_for("chat-2"), "20261008_abc")
         self.assertEqual(oct(self.map_path.stat().st_mode & 0o777), "0o600")
+
+    def test_hermes_one_authority_not_found_creates_a_session_with_existing_history(self):
+        def missing(params):
+            raise hermes_live.HermesLiveError("not_found", 4001, "not_found")
+
+        fake = FakeHermes({
+            "session.resume": missing,
+            "session.create": lambda p: {"session_id": "rt-9", "stored_session_id": "saved-one"},
+        })
+        history = [{"role": "user", "content": "Keep this earlier message"}]
+        hub = self.hub(fake)
+        hub.prompt("chat-1", "Continue", messages=history)
+        created = next(frame for frame in fake.requests if frame["method"] == "session.create")
+        self.assertEqual(created["params"]["messages"], history)
+        self.assertEqual(hub.stored_session_for("chat-1"), "saved-one")
+        self.assertEqual(fake.methods().count("prompt.submit"), 1)
+
+    def test_other_resume_failures_do_not_silently_replace_a_session(self):
+        for reason in ("permission_denied", "storage_unavailable", None):
+            with self.subTest(reason=reason):
+                def refused(params):
+                    raise hermes_live.HermesLiveError("not_found", 4001, reason)
+
+                fake = FakeHermes({"session.resume": refused})
+                with self.assertRaises(hermes_live.HermesLiveError):
+                    self.hub(fake).open("chat-1")
+                self.assertNotIn("session.create", fake.methods())
 
     def test_turns_and_commands_share_one_live_session(self):
         fake = FakeHermes()

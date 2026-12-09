@@ -13,6 +13,7 @@ import {
   applyProviderProfile,
   clearProviderApiKey,
   getAgentProvider,
+  saveAgentProviderNow,
   switchAgentProvider,
   useAgentProvider,
   updateAgentProvider,
@@ -156,6 +157,8 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
     setModelsLoading(true);
     setModelsError(null);
     try {
+      await saveAgentProviderNow();
+      if (request !== modelsRequest.current) return;
       const endpoint = endpointFor(providerConfig);
       const names = await fetchModels(endpoint.baseUrl, endpoint.apiKey);
       if (request !== modelsRequest.current) return;

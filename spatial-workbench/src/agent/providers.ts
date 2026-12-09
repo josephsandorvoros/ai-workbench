@@ -177,11 +177,11 @@ export function deleteProviderProfile(id: string): SavedProviderProfile[] {
 }
 
 /**
- * Where the browser should send API requests. Absolute endpoints with a
- * server-held key go through the companion API proxy, which adds the key.
+ * Absolute endpoints use the companion proxy, including keyless HTTP servers
+ * that an HTTPS browser cannot call directly.
  */
 export function endpointFor(config: AgentProviderConfig): { baseUrl: string; apiKey?: string } {
-  if (/^https?:\/\//i.test(config.baseUrl) && config.apiKeySet) {
+  if (/^https?:\/\//i.test(config.baseUrl)) {
     return { baseUrl: "/api/proxy/provider" };
   }
   return { baseUrl: config.baseUrl, apiKey: config.apiKey || undefined };

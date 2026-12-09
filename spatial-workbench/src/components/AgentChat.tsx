@@ -556,7 +556,9 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     }
     let cancelled = false;
     import("../agent/agentData")
-      .then(({ fetchModels }) => {
+      .then(async ({ fetchModels }) => {
+        await saveAgentProviderNow();
+        if (cancelled) return [];
         const endpoint = endpointFor(providerConfig);
         return fetchModels(endpoint.baseUrl, endpoint.apiKey);
       })
