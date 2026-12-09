@@ -88,6 +88,31 @@ describe("applyHermesEvent", () => {
     assert.deepEqual(cancelled.approvals, []);
   });
 
+  it("restores input once, removes cancelled prompts and clears requests on completion", () => {
+    const request = { id: "q1", method: "clarify", questions: [{ qid: "target", question: "Which target?" }] };
+    const pending = run([["input.request", request], ["input.request", request]]);
+    assert.equal(pending.inputs.length, 1);
+    assert.equal(pending.inputs[0].method, "clarify");
+    const cancelled = applyHermesEvent(pending, { seq: 3, type: "request.cancel", payload: { id: "q1" } });
+    assert.deepEqual(cancelled.inputs, []);
+    assert.deepEqual(run([["input.request", request], ["message.complete"]]).inputs, []);
+    assert.deepEqual(run([["message.complete"], ["input.request", request], ["connection.closed"]]).inputs, []);
+  });
+
+  it("resets turn state without losing model identity and reports capability gaps once", () => {
+    const turn = run([
+      ["session.info", { model: "selected-model" }],
+      ["message.complete", { text: "Earlier reply" }],
+      ["message.start"],
+      ["client.unsupported", { message: "window.read is unavailable" }],
+      ["client.unsupported", { message: "window.read is unavailable" }],
+    ]);
+    assert.equal(turn.model, "selected-model");
+    assert.equal(turn.text, "");
+    assert.equal(turn.done, false);
+    assert.deepEqual(turn.warnings, ["window.read is unavailable"]);
+  });
+
   it("reports interrupted, error and lost outcomes", () => {
     assert.equal(run([["message.complete", { status: "interrupted" }]]).outcome, "interrupted");
     const failed = run([["message.complete", { status: "error", error: "provider down" }]]);

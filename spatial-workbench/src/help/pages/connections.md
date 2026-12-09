@@ -4,28 +4,28 @@ Open **Agent Workbench**. The connection sections serve different roles:
 
 | Section | Controls |
 | --- | --- |
-| Hermes agent endpoints | Interactive Hermes Gateway, direct-model API, or Hermes CLI chat connection |
+| Chat inference | Native Hermes provider or OpenAI-compatible inference for the shared Hermes agent |
 | Hermes inference & runtime | Provider/model used inside Hermes itself |
-| Main OpenCode endpoints | The main OpenCode model and endpoint, including OpenCode chat |
+| Main OpenCode endpoints | The main OpenCode runtime model and endpoint, not interactive chat |
 | Worker OpenCode endpoints | Defaults for newly launched job workers |
 
 Changing one section does not automatically update the other two. Hermes uses its own provider/model for chat, planning, and collation. Main OpenCode and workers default independently to `opencode/big-pickle` unless configured otherwise.
 
 ## Choose a chat connection
 
-The Hermes **Connection** selector offers **Hermes Gateway**, **OpenAI API**, **Local model API**, **Custom API endpoint**, and **Hermes CLI**.
+The **Connection** selector offers **Hermes configured provider**, **OpenAI API**, **Local model API**, and **Custom API endpoint**. Every chat runs through Hermes, with the same configured tools and native request handling. Legacy CLI profiles remain readable, but use **Use shared Hermes chat** to migrate them; OpenCode remains a Jobs/runtime choice.
 
-Gateway runs the full Hermes agent through the companion's private `hermes serve` connection, one live session per chat. The `/hermes-gw` route and server gateway key are still used for model discovery and Jobs, so a missing gateway key must be fixed on the server; pasting a direct-model key into another connection does not fix it.
+The companion uses its private `hermes serve` connection, one live session per chat. The `/hermes-gw` route and server gateway key remain available for discovery and Jobs; they are not a separate interactive tool runner. The private WebSocket token must be configured server-side.
 
-For a direct API, select the endpoint, model ID, and any required key. OpenAI-compatible URLs generally include `/v1`. The endpoint must be reachable from the machine making the request; browser API paths are proxied by the companion server. Use model discovery where available rather than guessing an ID.
+For an API, select the endpoint, model ID, and any required key. OpenAI-compatible URLs generally include `/v1` and must be reachable from the Hermes host. Workbench registers an isolated Hermes model alias with the endpoint's server-held key and selects it for this chat session, without changing Hermes's global model. Failed selection stops the send rather than falling back to another model. Use model discovery rather than guessing an ID. `/llm` needs a configured custom Hermes endpoint or deployment `LLM_BASE_URL`.
 
 ## Save Hermes inference settings
 
-Open the separate **Hermes inference & runtime -> Configure** column beside **Hermes agent endpoints**. Provider and model choices come from Hermes's own picker inventory, including authenticated connections and saved custom endpoints. **Refresh providers** retrieves fresh metadata. Selecting a saved custom endpoint fills its URL; **Other provider...** and **Enter model ID...** retain manual choices. Existing built-in provider authentication remains available. Optional API keys are write-only and scoped to the provider/endpoint. Blank preserves the saved key for the same connection; clearing a saved key does not revoke separate environment or OAuth credentials.
+Open the separate **Hermes inference & runtime -> Configure** column beside **Chat inference**. Provider and model choices come from Hermes's own picker inventory, including authenticated connections and saved custom endpoints. **Refresh providers** retrieves fresh metadata. Selecting a saved custom endpoint fills its URL; **Other provider...** and **Enter model ID...** retain manual choices. Existing built-in provider authentication remains available. Optional API keys are write-only and scoped to the provider/endpoint. Blank preserves the saved key for the same connection; clearing a saved key does not revoke separate environment or OAuth credentials.
 
 **Save** persists settings without a restart. **Apply Saved** explicitly restarts managed Hermes services and can interrupt active chats, integrations, and jobs. Finish active work first. Saved overrides survive redeploys and take precedence over deployment `LLM_*` defaults. **Reset** restores the deployment defaults; apply when ready.
 
-The separate **Connection** selector controls how Workbench connects for chat; choosing OpenAI there does not reconfigure the provider inside Hermes. Version checks and the Hermes **Update** button live in **Terminal**, not in the inference settings. See [Updates & backups](#help/maintenance).
+The separate **Connection** selector changes chat inference without changing Hermes's global provider, tools, or Jobs defaults. A native `/model` choice stays in that chat until its inference selection changes. Version checks and the Hermes **Update** button live in **Terminal**, not in the inference settings. See [Updates & backups](#help/maintenance).
 
 ## Save OpenCode settings
 

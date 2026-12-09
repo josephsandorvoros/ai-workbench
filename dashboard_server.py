@@ -368,6 +368,7 @@ class DashboardState:
             HERMES_HOME / "spatial-workbench" / "hermes_sessions.json",
             idle_seconds=float(os.getenv("HERMES_LIVE_IDLE_SECONDS", "1800") or 1800),
             cwd=str(self.workspace_root),
+            model_selection=self.hermes_chat_model,
         )
 
         for old, new in ((self.wiki_root / ".dashboard-backups", self.wiki_backup_dir),
@@ -1463,6 +1464,37 @@ class DashboardState:
             connection = hermes_config.connection_settings(os.environ, HERMES_HOME)
         return {"ok": True, "connection": {name: connection[name] for name in ("provider", "model", "base_url", "override_set")},
                 "api_key_set": bool(connection["api_key"])}
+
+    def hermes_chat_model(self):
+        with self.workbench_state_lock:
+            data = self._read_settings()
+            provider = data.get("provider") or {}
+            kind = provider.get("kind", "api")
+            base = str(provider.get("baseUrl") or "/hermes-gw").strip().rstrip("/")
+            if kind == "opencode":
+                raise ValueError("Chat now uses Hermes tools. Select Hermes or an inference API in Agent Workbench; OpenCode remains available for Jobs.")
+            if kind == "hermes" or kind == "api" and base == "/hermes-gw":
+                if kind == "hermes" and provider.get("cliArgs"):
+                    raise ValueError("Chat now uses the shared Hermes service, not CLI arguments. Choose the model in Hermes inference settings or use /model.")
+                connection = hermes_config.connection_settings(os.environ, HERMES_HOME)
+                selected = provider.get("model")
+                if isinstance(selected, str) and selected and selected != "hermes-agent":
+                    if len(selected) > 240 or any(character.isspace() for character in selected):
+                        raise ValueError("A model identifier without whitespace is required")
+                    if ":" in selected:
+                        return selected + " --session"
+                    connection["model"] = selected
+                return hermes_config.chat_model_selection(HERMES_HOME, connection)
+            if kind != "api":
+                raise ValueError("Unknown chat inference connection")
+            key = (data.get("secrets") or {}).get("provider", "")
+            if base == "/llm":
+                connection = hermes_config.connection_settings(os.environ, HERMES_HOME)
+                base = connection["base_url"]
+                key = connection["api_key"] or ""
+                if not base:
+                    raise ValueError("Local model chat requires a custom Hermes endpoint or LLM_BASE_URL")
+            return hermes_config.chat_model_selection(HERMES_HOME, provider, base_url=validate_endpoint(base), api_key=key)
 
     def save_hermes_settings(self, patch):
         if not isinstance(patch, dict) or not isinstance(patch.get("reset", False), bool):
@@ -3795,9 +3827,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 images = body.get("images") or []
                 if not isinstance(images, list):
                     raise ValueError("images must be a list of data URLs")
-                result = hub.prompt(chat_id, body.get("text", ""), images)
+                result = hub.prompt(chat_id, body.get("text", ""), images, body.get("messages"))
             elif action == "command":
-                result = hub.command(chat_id, body.get("command", ""))
+                result = hub.command(chat_id, body.get("command", ""), body.get("messages"))
                 if result.get("type") == "output" and result.get("command", "").split(" ", 1)[0] == "/usage":
                     totals = self.state.gateway_session_totals(hub.chat(chat_id).stored_session_id)
                     if totals:
@@ -3807,7 +3839,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             elif action == "steer":
                 result = hub.steer(chat_id, body.get("text", ""))
             elif action == "respond":
-                hub.respond(chat_id, body.get("request_id", ""), str(body.get("choice") or ""), bool(body.get("all")))
+                if "result" in body:
+                    hub.answer(chat_id, body.get("request_id", ""), body["result"])
+                else:
+                    hub.respond(chat_id, body.get("request_id", ""), str(body.get("choice") or ""), bool(body.get("all")))
                 result = {}
             elif action == "close":
                 hub.close_chat(chat_id)

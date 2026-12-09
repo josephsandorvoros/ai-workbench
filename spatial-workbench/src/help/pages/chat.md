@@ -2,7 +2,7 @@
 
 Choose a connection in **Agent Workbench**, then use the central **Chat**. Tools open in the right-hand **Canvas** without replacing the conversation. The provider label shows the active connection and model. Use **New chat** for a fresh conversation and **Load chat** to revisit a saved one.
 
-**Hermes Gateway** talks to the full Hermes agent, including its server-side tools, skills, and memory. **OpenAI API**, **Local model API**, and **Custom API endpoint** talk to the chosen model directly. The tools available through these paths are different. See [Models & connections](#help/connections).
+Every connection uses the same Hermes service, configured tools, MCP servers, skills, and memory. **Hermes configured provider**, **OpenAI API**, **Local model API**, and **Custom API endpoint** choose inference, not a different tool runner. Most MCP tools are discovered through Hermes's native tool search rather than listed upfront. See [Models & connections](#help/connections).
 
 Chat can add charts, dashboards, tables, and forms when useful. Responses still include normal text; not every model will produce a visual. Form submissions add the values to the composer so you can review them before sending; they do not execute actions or tools. Avoid entering passwords or secrets into generated forms. Form entries are not restored after reloading the chat. If a visual cannot be parsed, its source is shown instead. Copying a reply copies that source, and spoken replies omit visual blocks. Visuals stay in the chat and do not create Canvas items. External images, link actions, and direct OpenUI tool queries are not enabled.
 
@@ -20,22 +20,24 @@ Type `/` to see the command menu. It can include local commands, available skill
 | `/new` | Start a fresh chat |
 | `/clear` | Clear the current conversation |
 | `/provider` | Show the active connection |
-| `/tools` | List browser-local tools |
-| `/stop` | Stop the current browser request |
+| `/tools` | List native Hermes tools |
+| `/stop` | Interrupt the current Hermes turn |
 
 Selecting a skill inserts an editable instruction into the message. Selecting a model or provider profile changes the chat connection; it does not change job-worker defaults.
 
 ## Modes, approvals, and stopping
 
-The chat mode selector offers **Plan**, **Ask**, and **Auto**. With **Hermes Gateway**, it also answers Hermes' dangerous-command approvals: **Ask** shows inline Approve/Deny on the tool card, **Auto** approves once, and **Plan** denies. Hermes decides which commands need approval from its own `approvals` settings. OpenCode sessions keep their own permission settings; see [Security & sandboxing](#help/security).
+Hermes decides which actions need approval from its own `approvals` settings. Workbench displays each requested approval explicitly with the choices Hermes offers; legacy browser Plan/Ask/Auto settings no longer auto-answer these requests. Clarifications, setup choices, sudo, secrets, and vault prompts also appear as request panels and can be skipped. Credential values stay out of chat history; Hermes may store credentials you explicitly provide for setup or a vault. Never enter secrets into ordinary model-generated forms.
 
-**Stop** interrupts the current Hermes turn (Gateway) or cancels the Workbench's request (other connections). Clearing a conversation does not undo files or commands that already ran.
+**Stop** interrupts the current Hermes turn for every inference connection. Clearing a conversation does not undo files or commands that already ran.
 
-With **Hermes Gateway**, each chat keeps one live Hermes session, like a Discord channel: slash commands (`/model`, `/usage`, `/compress`, `/<skill-name>`, ...) and messages reach the same agent. `/new`, `/clear`, `/stop`, and `/provider` stay Workbench commands. A chat's agent closes after 30 idle minutes and is rebuilt from history on the next message; reloading the page mid-turn picks the turn back up.
+Each chat keeps one live Hermes session, like a Discord channel: slash commands (`/model`, `/usage`, `/compress`, `/<skill-name>`, ...) and messages reach the same agent. `/new`, `/clear`, `/stop`, and `/provider` stay Workbench commands. A chat's agent closes after 30 idle minutes and is rebuilt from history on the next message; reloading the page mid-turn picks the turn back up. Existing API chats seed their text history when first opened in Hermes. Pending native requests can be restored even without a saved active-turn marker.
+
+Official Hermes desktop window reading, preview-pane actions, terminal-pane reading, and tours are not implemented by Workbench. Requests for these capabilities show an explicit warning. Workbench Canvas and project tools use the configured Workbench MCP server; their sandbox protections are unchanged.
 
 On desktop, **Hermes** at the bottom of the left rail opens live activity for the current chat: recent tool calls, subagents, approvals, connection status, elapsed time, and context usage when reported. Each active subagent is one line, such as **Agent 1 · WEB**, showing the category of its latest tool: FILES, SHELL, WEB, BROWSER, AGENTS, MEMORY, YOU, or TOOLS (including MCP tools). Queued and failed agents are labelled explicitly; completed agents disappear. Updates continue after the parent response ends. The panel can restore events still held by the live connection after a refresh; older events may no longer be available. The event timer shows when Workbench last received an event, not what the model is doing internally.
 
-The context meter estimates conversation size. When supported, older turns are summarized before sending as the conversation approaches the model's context limit; the visible transcript is retained. Estimates are not exact token accounting.
+The context meter uses native Hermes occupancy when reported, with a labeled estimate otherwise. Hermes manages context compression; the visible transcript is retained.
 
 ## Mobile chat and voice
 

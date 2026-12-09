@@ -82,7 +82,7 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
   const [editorMessage, setEditorMessage] = useState<string | null>(null);
   const [fileViewMode, setFileViewMode] = useState<"view" | "edit">("view");
 
-  // Browser tool inspector (read-only view of the tools handed to the model).
+  // Legacy browser schemas are retained as a reference, not used by chat.
   const [selectedBrowserTool, setSelectedBrowserTool] = useState<HermesToolSchema | null>(null);
 
   // Hermes agent tools (read-only registry view).
@@ -330,7 +330,7 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
     ["skills", `Skills (${skills.length})`],
     ["memory", `Memory (${memoryFiles.length})`],
     ["tools", `Tools (${hermesTools.builtin.length + hermesTools.mcp.length})`],
-    ["browser-tools", `Browser tools (${LOCAL_VISUAL_TOOLS.length})`],
+    ["browser-tools", `Legacy browser schemas (${LOCAL_VISUAL_TOOLS.length})`],
   ];
 
   const filteredHermesTools = (() => {
@@ -361,21 +361,24 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
       <div className="agent-endpoint-sections">
         <section className="agent-endpoint-section" aria-label="Hermes agent endpoints">
         <div className="agent-endpoint-heading">
-          <h3>Hermes agent endpoints</h3>
+          <h3>Chat inference</h3>
           <button className="btn secondary small" type="button" onClick={() => setShowSettings(!showSettings)} aria-expanded={showSettings}>
             {showSettings ? "Close settings" : "Settings"}
           </button>
         </div>
         <label className="agent-connection-picker">Connection
           <select value={connection} onChange={(event) => void handleConnectionChange(event.target.value as ChatConnection)}>
-            <option value="gateway">Hermes Gateway</option>
+            <option value="gateway">Hermes configured provider</option>
             <option value="openai">OpenAI API</option>
             <option value="local">Local model API</option>
             <option value="custom">Custom API endpoint</option>
-            <option value="hermes-cli">Hermes CLI</option>
+            {connection === "hermes-cli" && <option value="hermes-cli" disabled>Legacy Hermes CLI selection</option>}
             {connection === "opencode-cli" && <option value="opencode-cli" disabled>Main OpenCode selected</option>}
           </select>
         </label>
+        <p className="muted small">Every chat uses the same Hermes service, tools, skills, and approval handling. These settings choose the model, not a different tool runner. OpenCode remains available for Jobs.</p>
+        {(connection === "hermes-cli" || connection === "opencode-cli") &&
+          <button className="btn secondary small" type="button" onClick={() => void handleConnectionChange("gateway")}>Use shared Hermes chat</button>}
         <div className="agent-provider-bar">
           <span className="muted small">
             <strong>{providerConfig.kind === "opencode" ? "OpenCode chat selected" : providerLabel(providerConfig)}</strong>
@@ -456,47 +459,6 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
                   </span>
                 </label>
               </>
-            ) : providerConfig.kind === "hermes" ? (
-              <>
-                <label>
-                  CLI Path
-                  <input
-                    className="input-field"
-                    value={providerConfig.cliPath}
-                    onChange={(e) => patchProvider({ cliPath: e.target.value })}
-                    placeholder={providerConfig.kind === "hermes" ? "hermes" : "opencode"}
-                  />
-                </label>
-                <label>
-                  Working Directory
-                  <input
-                    className="input-field"
-                    value={providerConfig.workdir}
-                    onChange={(e) => patchProvider({ workdir: e.target.value })}
-                    placeholder="Defaults to the server's workspace root"
-                  />
-                </label>
-                <label>
-                  Extra CLI Args
-                  <input
-                    className="input-field"
-                    value={providerConfig.cliArgs}
-                    onChange={(e) => patchProvider({ cliArgs: e.target.value })}
-                    placeholder="-m provider/model"
-                  />
-                </label>
-                <label>
-                  Terminal Token (only if required; kept for this browser session)
-                  <input
-                    className="input-field"
-                    type="password"
-                    autoComplete="off"
-                    value={providerConfig.terminalToken}
-                    onChange={(e) => patchProvider({ terminalToken: e.target.value })}
-                    placeholder="TERMINAL_API_TOKEN"
-                  />
-                </label>
-              </>
             ) : null}
           </div>
           <div className="provider-actions">
@@ -539,52 +501,7 @@ export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
             <button className="btn secondary small" type="button" onClick={refreshContext}>
               {contextLoading ? "Refreshing…" : "Refresh Agent Data"}
             </button>
-            {providerConfig.kind === "api" && !gatewaySelected && <>
-            <label className="context-toggle">
-              <input
-                type="checkbox"
-                checked={providerConfig.shareHermesContext}
-                disabled={gatewaySelected}
-                onChange={(event) => patchProvider({ shareHermesContext: event.target.checked })}
-              />
-              Share Hermes context with external APIs
-            </label>
-            <label className="context-toggle">
-              <input
-                type="checkbox"
-                checked={providerConfig.allowLocalBoard}
-                disabled={gatewaySelected}
-                onChange={(event) => patchProvider({ allowLocalBoard: event.target.checked })}
-              />
-              Allow local board and artifact tools
-            </label>
-            <label className="context-toggle">
-              <input
-                type="checkbox"
-                checked={providerConfig.allowWebFetch}
-                disabled={gatewaySelected}
-                onChange={(event) => patchProvider({ allowWebFetch: event.target.checked })}
-              />
-              Allow web fetch (read-only)
-            </label>
-            <label className="context-toggle">
-              Mode
-              <select
-                className="input-field compact"
-                value={providerConfig.agentMode}
-                onChange={(event) => patchProvider({ agentMode: event.target.value as AgentProviderConfig["agentMode"] })}
-              >
-                <option value="plan">Plan</option>
-                <option value="ask">Ask before changes</option>
-                <option value="auto">Auto approve</option>
-              </select>
-            </label>
-            <span className="muted small">
-              {providerConfig.kind === "api"
-                ? "API mode uses an OpenAI-compatible endpoint. Changes apply live to the Agent chat panel."
-                : "CLI mode runs a one-shot agent turn; the harness executes its own tools. In browser mode the terminal token is required."}
-            </span>
-            </>}
+            <span className="muted small">Hermes manages context and tool permissions. Workbench asks whenever Hermes requests approval; legacy browser-tool toggles and auto-approve modes no longer control chat.</span>
           </div>
         </div>
       )}

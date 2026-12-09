@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { getAgentProvider, switchAgentProvider, updateAgentProvider, useAgentProvider } from "../agent/agentStore";
-import { connectionPreset } from "../agent/providerConnections";
+import { getAgentProvider } from "../agent/agentStore";
 import { Icon } from "./Icon";
 import { ProviderModelPicker, useProviderCatalog } from "./ProviderModelPicker";
 
@@ -20,7 +19,6 @@ export async function saveOpenCodeSettings(payload: object): Promise<Configurati
 }
 
 export function OpenCodeSettings({ role }: { role: "main" | "worker" }) {
-  const provider = useAgentProvider();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,13 +110,7 @@ export function OpenCodeSettings({ role }: { role: "main" | "worker" }) {
           <label className="opencode-clear-key"><input type="checkbox" checked={draft.clear_key} onChange={(event) => update({ clear_key: event.target.checked, api_key: "" })} /> Clear key</label>
         </fieldset>
         {role === "main" && <>
-          <button className="btn secondary small" type="button" onClick={() => void switchAgentProvider(connectionPreset(getAgentProvider(), "opencode-cli")).catch((failure) => setError(String(failure)))}>Use OpenCode for agent chat</button>
-          {provider.kind === "opencode" && <>
-            <label>CLI path<input value={provider.cliPath} onChange={(event) => updateAgentProvider({ cliPath: event.target.value })} /></label>
-            <label>Working directory<input value={provider.workdir} onChange={(event) => updateAgentProvider({ workdir: event.target.value })} /></label>
-            <label>Extra CLI args<input value={provider.cliArgs} onChange={(event) => updateAgentProvider({ cliArgs: event.target.value })} /></label>
-            <label>Terminal token<input type="password" autoComplete="off" value={provider.terminalToken} onChange={(event) => updateAgentProvider({ terminalToken: event.target.value })} /></label>
-          </>}
+          <p className="muted small">OpenCode settings apply to its runtime and Jobs, not dashboard chat. Chat always runs through Hermes.</p>
           <label className="opencode-clear-key"><input type="checkbox" checked={reloadMain} onChange={(event) => setReloadMain(event.target.checked)} /> Reload running OpenCode server</label>
         </>}
         <div className="jobs-profile-actions"><button className="btn primary small" type="submit" disabled={busy}>Save settings</button>

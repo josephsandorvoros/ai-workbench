@@ -650,11 +650,11 @@ class ApiContractTests(unittest.TestCase):
             with patch.object(hub, "prompt", return_value={"cursor": 4, "status": "streaming"}) as prompt, \
                     patch.object(hub, "events", return_value={"events": [], "cursor": 4, "running": True,
                                                              "closed": False, "truncated": False}) as events, \
-                    patch.object(hub, "respond") as respond:
+                    patch.object(hub, "respond") as respond, patch.object(hub, "answer") as answer:
                 status, payload = server.post_json("/api/hermes/chat/prompt", {
                     "chat_id": "chat-1", "text": "hello", "images": ["data:image/png;base64,AAAA"]})
                 self.assertEqual((status, payload), (200, {"ok": True, "cursor": 4, "status": "streaming"}))
-                prompt.assert_called_once_with("chat-1", "hello", ["data:image/png;base64,AAAA"])
+                prompt.assert_called_once_with("chat-1", "hello", ["data:image/png;base64,AAAA"], None)
 
                 status, payload = server.get_json("/api/hermes/chat/events",
                                                   query={"chat_id": "chat-1", "after": "4", "wait": "0"})
@@ -666,6 +666,10 @@ class ApiContractTests(unittest.TestCase):
                     "chat_id": "chat-1", "request_id": "srq-1", "choice": "deny"})
                 self.assertEqual((status, payload), (200, {"ok": True}))
                 respond.assert_called_once_with("chat-1", "srq-1", "deny", False)
+                status, payload = server.post_json("/api/hermes/chat/respond", {
+                    "chat_id": "chat-1", "request_id": "srq-2", "result": {"answers": {"target": "one"}}})
+                self.assertEqual((status, payload), (200, {"ok": True}))
+                answer.assert_called_once_with("chat-1", "srq-2", {"answers": {"target": "one"}})
 
             with self.assertRaises(HTTPError) as error:
                 server.post_json("/api/hermes/chat/nope", {"chat_id": "chat-1"})
@@ -683,6 +687,30 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["output"], "Usage\n\nChat Totals")
         totals.assert_called_once_with("workbench-chat-1")
+
+    def test_chat_inference_routes_keep_keys_scoped_and_do_not_change_global_model(self):
+        with contract_server() as server:
+            state = server.server.state
+            connection = {"provider": "copilot", "model": "configured-model", "base_url": "", "api_key": None}
+            with patch.object(state, "_read_settings", return_value={}), \
+                    patch.object(dashboard_server.hermes_config, "connection_settings", return_value=connection.copy()):
+                self.assertEqual(state.hermes_chat_model(), "configured-model --provider copilot --session")
+            with patch.object(state, "_read_settings", return_value={
+                "provider": {"kind": "api", "baseUrl": "/hermes-gw", "model": "copilot:chosen-model"},
+            }), patch.object(dashboard_server.hermes_config, "connection_settings", return_value=connection.copy()):
+                self.assertEqual(state.hermes_chat_model(), "copilot:chosen-model --session")
+            with patch.object(state, "_read_settings", return_value={
+                "provider": {"kind": "api", "baseUrl": "https://route.example/v1", "model": "api-model"},
+                "secrets": {"provider": "route-specific-test-key"},
+            }):
+                alias = state.hermes_chat_model()
+            config = dashboard_server.hermes_config.read_config(dashboard_server.HERMES_HOME)
+            self.assertNotIn("model", config)
+            self.assertEqual(config["model_aliases"][alias]["api_key"], "route-specific-test-key")
+            for kind in ("opencode", "unknown"):
+                with patch.object(state, "_read_settings", return_value={"provider": {"kind": kind}}), \
+                        self.assertRaises(ValueError):
+                    state.hermes_chat_model()
 
     def test_hermes_chat_errors_are_safe_400s(self):
         with contract_server() as server, self.assertRaises(HTTPError) as error:

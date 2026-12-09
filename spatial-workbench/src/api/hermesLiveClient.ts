@@ -37,13 +37,16 @@ async function call<T>(action: string, body: Record<string, unknown>, signal?: A
 
 export const hermesLive = {
   open: (chatId: string) => call<{ session_id: string; cursor: number; running: boolean; info: Record<string, unknown> }>("open", { chat_id: chatId }),
-  prompt: (chatId: string, text: string, images: string[] = []) =>
-    call<{ cursor: number; status: string }>("prompt", { chat_id: chatId, text, images }),
-  command: (chatId: string, command: string) => call<HermesCommandResult>("command", { chat_id: chatId, command }),
+  prompt: (chatId: string, text: string, images: string[] = [], messages: { role: "user" | "assistant"; content: string }[] = []) =>
+    call<{ cursor: number; status: string }>("prompt", { chat_id: chatId, text, images, messages }),
+  command: (chatId: string, command: string, messages: { role: "user" | "assistant"; content: string }[] = []) =>
+    call<HermesCommandResult>("command", { chat_id: chatId, command, messages }),
   interrupt: (chatId: string) => call<Record<string, unknown>>("interrupt", { chat_id: chatId }),
   steer: (chatId: string, text: string) => call<{ status?: string }>("steer", { chat_id: chatId, text }),
   respond: (chatId: string, requestId: string, choice: "once" | "session" | "always" | "deny") =>
     call<Record<string, unknown>>("respond", { chat_id: chatId, request_id: requestId, choice }),
+  answer: (chatId: string, requestId: string, result: Record<string, unknown>) =>
+    call<Record<string, unknown>>("respond", { chat_id: chatId, request_id: requestId, result }),
 
   async events(chatId: string, after: number, waitSeconds: number, signal?: AbortSignal): Promise<EventsResponse> {
     const query = new URLSearchParams({ chat_id: chatId, after: String(after), wait: String(waitSeconds) });

@@ -33,6 +33,8 @@ _MAX_EVENTS = 4000
 _SESSION_NOT_FOUND = 4007
 _USE_COMMAND_DISPATCH = 4018
 _APPROVAL_CHOICES = {"once", "session", "always", "deny"}
+_VALUE_REQUESTS = {"sudo", "secret", "vault.unlock_prompt", "vault.save_login", "vault.code", "display.install.sudo"}
+_INTERACTIVE_REQUESTS = {"clarify", "setup_choose", *_VALUE_REQUESTS}
 # Hermes events the Workbench renders; everything else (skins, pets, ...) is dropped.
 _FORWARDED_EVENTS = {
     "message.start", "message.delta", "message.interim", "message.complete",
@@ -50,6 +52,64 @@ class HermesLiveError(ValueError):
     def __init__(self, message: str, code: int | None = None):
         super().__init__(message)
         self.code = code
+
+
+def _validate_history(messages: list[dict] | None) -> None:
+    if messages is None:
+        return
+    if not isinstance(messages, list) or len(messages) > 2000:
+        raise HermesLiveError("Chat history must contain at most 2000 messages")
+    if any(not isinstance(message, dict) or set(message) - {"role", "content"}
+           or message.get("role") not in {"user", "assistant"}
+           or not isinstance(message.get("content"), str) for message in messages):
+        raise HermesLiveError("Chat history must contain user/assistant text messages")
+    if sum(len(message["content"]) for message in messages) > 2_000_000:
+        raise HermesLiveError("Chat history exceeds the 2 MB migration limit")
+
+
+def _validate_request_result(method: str, params: dict, result: dict) -> None:
+    if not isinstance(result, dict):
+        raise HermesLiveError("A Hermes response must be an object")
+    if method == "approval":
+        choices = params.get("choices") or _APPROVAL_CHOICES
+        if (set(result) - {"choice", "all"} or result.get("choice") not in _APPROVAL_CHOICES
+                or result.get("choice") not in choices
+                or not isinstance(result.get("all", False), bool)):
+            raise HermesLiveError("Invalid approval response")
+        return
+    if method in _VALUE_REQUESTS:
+        if set(result) != {"value"} or not isinstance(result["value"], str) or len(result["value"]) > 16384:
+            raise HermesLiveError("A credential response must contain one string value of at most 16384 characters")
+        if method == "vault.save_login" and result["value"]:
+            try:
+                login = json.loads(result["value"])
+            except ValueError as exc:
+                raise HermesLiveError("A vault login must contain a username and password") from exc
+            if (not isinstance(login, dict) or set(login) != {"identifier", "password"}
+                    or not all(isinstance(value, str) for value in login.values()) or not login["password"]):
+                raise HermesLiveError("A vault login must contain a username and password")
+        return
+    if method == "clarify":
+        answers = result.get("answers")
+        questions = {str(question.get("qid")) for question in params.get("questions", []) if isinstance(question, dict)}
+        if (set(result) - {"answers"} or answers is not None and (
+                not isinstance(answers, dict) or set(answers) - questions
+                or any(value is not None and (not isinstance(value, str) or len(value) > 8000)
+                       for value in answers.values()))):
+            raise HermesLiveError("Invalid clarification answers")
+        return
+    if method == "setup_choose":
+        picked = result.get("picked")
+        selected = picked if isinstance(picked, list) else [] if picked is None else [picked]
+        options = {option.get("id") for option in params.get("options") or [] if isinstance(option, dict)}
+        if (set(result) - {"picked", "label", "said"} or len(selected) > 1 and not params.get("multi_select")
+                or any(not isinstance(value, str) or value not in options for value in selected)
+                or result.get("said") is not None and (
+                    not isinstance(result["said"], str) or len(result["said"]) > 8000)
+                or result.get("label") is not None):
+            raise HermesLiveError("Invalid setup selection")
+        return
+    raise HermesLiveError("This Hermes request cannot be answered by Workbench")
 
 
 def _default_connect(ws_url: str):
@@ -118,6 +178,9 @@ class LiveChat:
         self._next_rpc = 1
         self._pending: dict[int, dict] = {}
         self._open_requests: dict[str, dict] = {}
+        self._early_requests: dict[str, dict] = {}
+        self.declines_not_shown = False
+        self.model_selection: str | None = None
         self._reader = threading.Thread(target=self._read_loop, name=f"hermes-live-{chat_id[:24]}", daemon=True)
         self._reader.start()
 
@@ -200,8 +263,12 @@ class LiveChat:
                 self.running = True
             elif event_type == "message.complete":
                 self.running = False
+                with self._cond:
+                    self._open_requests.clear()
             elif event_type == "request.cancel":
-                self._open_requests.pop(str(payload.get("id") or ""), None)
+                with self._cond:
+                    self._open_requests.pop(str(payload.get("id") or ""), None)
+                    self._early_requests.pop(str(payload.get("id") or ""), None)
             elif event_type == "session.info":
                 self.info = payload
             self._append(event_type, payload)
@@ -220,14 +287,29 @@ class LiveChat:
     def _handle_server_request(self, frame: dict) -> None:
         request_id = str(frame.get("id") or "")
         params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
-        if frame.get("method") == "approval" and request_id:
-            self._open_requests[request_id] = params
-            self._append("approval.request", {"id": request_id, **params})
+        method = str(frame.get("method") or "")
+        if not self.session_id:
+            with self._cond:
+                self._early_requests[request_id] = frame
             return
-        # Clarify/sudo/secret/window bridges have no Workbench UI yet: fail fast instead of stalling the agent.
+        if params.get("session_id") and params["session_id"] != self.session_id:
+            if self.declines_not_shown:
+                self._send({"jsonrpc": "2.0", "id": request_id,
+                            "error": {"code": 4404, "message": "This Workbench connection is not showing that session"}})
+            return
+        if request_id and (method == "approval" or method in _INTERACTIVE_REQUESTS):
+            with self._cond:
+                if request_id in self._open_requests:
+                    return
+                self._open_requests[request_id] = {"method": method, "params": params}
+            event = "approval.request" if method == "approval" else "input.request"
+            self._append(event, {**params, "id": request_id, "method": method})
+            return
+        message = f"AI Workbench does not implement the Hermes {method} client capability"
+        self._append("client.unsupported", {"method": method, "message": message})
         try:
             self._send({"jsonrpc": "2.0", "id": request_id,
-                        "error": {"code": -32601, "message": "AI Workbench cannot answer this request"}})
+                        "error": {"code": -32601, "message": message}})
         except Exception:
             logger.debug("hermes live: declining %s failed", frame.get("method"), exc_info=True)
 
@@ -258,14 +340,25 @@ class LiveChat:
                     break
                 self._cond.wait(remaining)
             truncated = bool(self._events) and after < self._events[0]["seq"] - 1
+            if (after == 0 or truncated) and not self.closed:
+                visible = {event["payload"].get("id") for event in fresh
+                           if event["type"] in {"input.request", "approval.request"}}
+                fresh.extend({"seq": self._next_seq - 1,
+                              "type": "approval.request" if request["method"] == "approval" else "input.request",
+                              "payload": {**request["params"], "id": request_id, "method": request["method"]}}
+                             for request_id, request in self._open_requests.items() if request_id not in visible)
             return {"events": fresh, "cursor": self._next_seq - 1, "running": self.running,
                     "closed": self.closed, "truncated": truncated}
 
     def respond(self, request_id: str, result: dict) -> None:
-        if request_id not in self._open_requests:
-            raise HermesLiveError("That approval is no longer pending")
-        self._open_requests.pop(request_id, None)
+        with self._cond:
+            request = self._open_requests.get(request_id)
+            if request is None:
+                raise HermesLiveError("That Hermes request is no longer pending")
+            _validate_request_result(request["method"], request["params"], result)
+            self._open_requests.pop(request_id)
         self._send({"jsonrpc": "2.0", "id": request_id, "result": result})
+        self._append("request.cancel", {"id": request_id, "reason": "resolved"})
 
     def close(self) -> None:
         if not self.closed and self.session_id:
@@ -285,10 +378,11 @@ class HermesLiveHub:
 
     def __init__(self, map_path: Path, idle_seconds: float = 1800,
                  connect: Callable[[str], Any] | None = None, ws_url: Callable[[], str] = resolve_ws_url,
-                 cwd: str = ""):
+                 cwd: str = "", model_selection: Callable[[], str] | None = None):
         self.map_path = Path(map_path)
         self.idle_seconds = idle_seconds
         self.cwd = cwd
+        self._model_selection = model_selection
         self._connect = connect or _default_connect
         self._ws_url = ws_url
         self._lock = threading.Lock()
@@ -305,10 +399,13 @@ class HermesLiveHub:
         except (OSError, ValueError):
             return {}
 
-    def _remember(self, chat_id: str, stored_session_id: str) -> None:
+    def _remember(self, chat_id: str, stored_session_id: str, selection: str | None = None) -> None:
         with self._lock:
             data = self._load_map()
-            data[chat_id] = stored_session_id
+            previous = data.get(chat_id)
+            data[chat_id] = {**previous, "session_id": stored_session_id} if isinstance(previous, dict) else stored_session_id
+            if selection is not None:
+                data[chat_id] = {"session_id": stored_session_id, "model_selection": selection}
             self.map_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.map_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -316,11 +413,14 @@ class HermesLiveHub:
             tmp.replace(self.map_path)
 
     def stored_session_for(self, chat_id: str) -> str:
-        return str(self._load_map().get(chat_id) or f"workbench-{chat_id}")
+        entry = self._load_map().get(chat_id)
+        if isinstance(entry, dict):
+            entry = entry.get("session_id")
+        return str(entry or f"workbench-{chat_id}")
 
     # -- lifecycle ---------------------------------------------------------------------------
 
-    def chat(self, chat_id: str) -> LiveChat:
+    def chat(self, chat_id: str, messages: list[dict] | None = None) -> LiveChat:
         chat_id = str(chat_id or "").strip()
         if not _CHAT_ID_RE.fullmatch(chat_id):
             raise HermesLiveError("Invalid Workbench chat id")
@@ -335,12 +435,12 @@ class HermesLiveHub:
                 live = self._chats.get(chat_id)
                 if live is not None and not live.closed:
                     return live
-            live = self._open(chat_id)
+            live = self._open(chat_id, messages)
             with self._lock:
                 self._chats[chat_id] = live
             return live
 
-    def _open(self, chat_id: str) -> LiveChat:
+    def _open(self, chat_id: str, messages: list[dict] | None = None) -> LiveChat:
         try:
             connection = self._connect(self._ws_url())
         except HermesLiveError:
@@ -349,7 +449,8 @@ class HermesLiveHub:
             raise HermesLiveError("Could not reach Hermes (hermes serve)") from exc
         live = LiveChat(chat_id, connection)
         try:
-            live.call("client.capabilities", {"server_requests": True}, timeout=10)
+            capabilities = live.call("client.capabilities", {"server_requests": True}, timeout=10)
+            live.declines_not_shown = capabilities.get("declines_not_shown") is True
             stored = self.stored_session_for(chat_id)
             if not _SESSION_ID_RE.fullmatch(stored):
                 stored = f"workbench-{chat_id}"
@@ -359,7 +460,10 @@ class HermesLiveHub:
             except HermesLiveError as exc:
                 if exc.code != _SESSION_NOT_FOUND:
                     raise
-                resumed = live.call("session.create", {"cwd": self.cwd} if self.cwd else {}, timeout=60)
+                create: dict = {"cwd": self.cwd} if self.cwd else {}
+                if messages:
+                    create["messages"] = messages
+                resumed = live.call("session.create", create, timeout=60)
                 live.stored_session_id = str(resumed.get("stored_session_id") or "")
                 if live.stored_session_id:
                     self._remember(chat_id, live.stored_session_id)
@@ -367,7 +471,17 @@ class HermesLiveHub:
             if not live.session_id:
                 raise HermesLiveError("Hermes did not open a session for this chat")
             live.info = resumed.get("info") if isinstance(resumed.get("info"), dict) else {}
+            entry = self._load_map().get(chat_id)
+            if isinstance(entry, dict) and isinstance(entry.get("model_selection"), str):
+                live.model_selection = entry["model_selection"]
             live.running = bool(resumed.get("running"))
+            with live._cond:
+                early = list(live._early_requests.values())
+                live._early_requests.clear()
+            for request in early:
+                live._handle_server_request(request)
+            for request in resumed.get("open_requests") or []:
+                live._handle_server_request(request)
             return live
         except Exception:
             live.close()
@@ -417,17 +531,45 @@ class HermesLiveHub:
         return {"session_id": live.stored_session_id, "cursor": live.cursor, "running": live.running,
                 "info": _public_info(live.info)}
 
-    def prompt(self, chat_id: str, text: str, images: list | None = None) -> dict:
+    def _prepare_model(self, live: LiveChat) -> None:
+        if self._model_selection is None:
+            return
+        selection = self._model_selection()
+        if selection == live.model_selection:
+            return
+        if (live.model_selection is None and " --provider " in selection
+                and live.info.get("model") == selection.split(" --provider ", 1)[0]
+                and live.info.get("provider") == selection.split(" --provider ", 1)[1].split()[0]):
+            self._remember(live.chat_id, live.stored_session_id, selection)
+            live.model_selection = selection
+            return
+        if live.running:
+            raise HermesLiveError("Wait for the current Hermes turn before changing its model")
+        result = live.call("config.set", {"session_id": live.session_id, "key": "model",
+                                         "value": selection, "scope": "session"}, timeout=90)
+        if result.get("confirm_required"):
+            raise HermesLiveError(str(result.get("confirm_message") or "Confirm this model using /model in Hermes"))
+        if result.get("deferred"):
+            raise HermesLiveError("Hermes deferred the model change; wait for the current turn to finish")
+        if not result.get("value"):
+            raise HermesLiveError("Hermes did not confirm the selected model")
+        self._remember(live.chat_id, live.stored_session_id, selection)
+        live.model_selection = selection
+
+    def prompt(self, chat_id: str, text: str, images: list | None = None,
+               messages: list[dict] | None = None) -> dict:
         text = str(text or "")
         if not text.strip() or len(text) > _MAX_PROMPT_CHARS:
             raise HermesLiveError("Message must be between 1 and 200000 characters")
         images = list(images or [])
         if len(images) > _MAX_IMAGES:
             raise HermesLiveError(f"At most {_MAX_IMAGES} images per message")
-        live = self.chat(chat_id)
+        _validate_history(messages)
+        live = self.chat(chat_id, messages)
         if live.running:
             raise HermesLiveError("Hermes is still working on the previous turn; use Stop or Steer")
         cursor = live.cursor
+        self._prepare_model(live)
         for index, image in enumerate(images):
             match = _DATA_URL_RE.match(str(image or ""))
             if not match:
@@ -445,11 +587,13 @@ class HermesLiveHub:
         live.last_activity = time.monotonic()
         return {"cursor": cursor, "status": str(result.get("status") or "streaming")}
 
-    def command(self, chat_id: str, command: str) -> dict:
+    def command(self, chat_id: str, command: str, messages: list[dict] | None = None) -> dict:
         name, arg = parse_command(command)
-        live = self.chat(chat_id)
+        _validate_history(messages)
+        live = self.chat(chat_id, messages)
         # Blocks until the session's agent is built; read-only.
         live.call("approval.pending", {"session_id": live.session_id}, timeout=90)
+        self._prepare_model(live)
         result = self._run_command(live, name, arg, depth=0)
         live.last_activity = time.monotonic()
         return {"command": f"/{name}" + (f" {arg}" if arg else ""), **result}
@@ -498,11 +642,23 @@ class HermesLiveHub:
         live = self.chat(chat_id)
         live.respond(str(request_id or ""), {"choice": choice, "all": bool(all_pending)})
 
+    def answer(self, chat_id: str, request_id: str, result: dict) -> None:
+        with self._lock:
+            live = self._chats.get(str(chat_id or ""))
+        if live is None or live.closed:
+            raise HermesLiveError("That Hermes session is no longer connected")
+        live.respond(str(request_id or ""), result)
+
     def events(self, chat_id: str, after: int, wait: float) -> dict:
         with self._lock:
             live = self._chats.get(str(chat_id or ""))
         # A dropped connection keeps its buffered tail (error, connection.closed) until the next turn reopens it.
         if live is None:
+            if chat_id not in self._load_map():
+                if not _CHAT_ID_RE.fullmatch(str(chat_id or "")):
+                    raise HermesLiveError("Invalid Workbench chat id")
+                self._stop.wait(min(max(wait, 0), 1))
+                return {"events": [], "cursor": 0, "running": False, "closed": False, "truncated": False}
             live = self.chat(chat_id)
         live.last_activity = time.monotonic()
         result = live.events_after(after, min(max(wait, 0.0), 25.0))

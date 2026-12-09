@@ -54,7 +54,7 @@ docker compose logs -f agent   # wait for "[workbench-bootstrap] ..." and the ga
 
 These commands use Herdr for Jobs and do not start DinD. To add isolated Docker workers, set `JOBS_SANDBOX=1` and `JOB_HERDR_ENABLED=1`, then add `docker-compose.jobs.yml` and `--profile sandbox` to each Compose command. Portainer: use `docker-compose.yml` alone for the default Herdr setup; add `docker-compose.jobs.yml` and set the `sandbox` Compose profile (for example `COMPOSE_PROFILES=sandbox`) only when enabling Docker workers. Set `AGENT_SANDBOX`, `JOBS_SANDBOX`, `JOB_WORKER_RUNTIME`, `JOB_HERDR_ENABLED`, `LLM_BASE_URL`, and `LLM_MODEL` explicitly in stack environment variables. The manual Compose bind default is also loopback-only; change `WORKBENCH_BIND` only when you have restricted network access and authentication in place.
 
-Open `http://<vm>:1420`. In **Provider Settings** click **Use Hermes Gateway** to chat with the full Hermes agent, or use the default `/llm` endpoint for the raw model.
+Open `http://<vm>:1420`. In **Agent Workbench -> Chat inference**, choose **Hermes configured provider** or an OpenAI-compatible API endpoint. Every choice uses the same native Hermes tool runner through the private `hermes serve` connection. API routes are registered as isolated session-scoped model aliases in the server's mode-0600 Hermes config; include that config and companion settings in backups. Do not expose the private WebSocket or its session token to browsers. Legacy OpenCode chat profiles must be switched to a Hermes inference connection; Jobs are unchanged.
 
 On first boot the agent container:
 - generates `API_SERVER_KEY` (Hermes gateway) and `TERMINAL_API_TOKEN` (workbench terminal/CLI mode) unless you set them in `.env`,

@@ -5002,3 +5002,33 @@ h3 {
   .conversation-stage .chat-msg-action { min-width: 36px; min-height: 36px; }
   .conversation-stage .chat-empty h2 { font-size: var(--font-size-xl); }
 }
+/* Hermes questions stay outside the persisted conversation. */
+.hermes-request-card {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--border-color, #34343f);
+  border-radius: 0.65rem;
+  max-height: 45vh;
+  overflow: auto;
+}
+.hermes-request-card fieldset {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.hermes-request-card label {
+  display: grid;
+  gap: 0.35rem;
+}
+.hermes-request-card .hermes-request-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.hermes-request-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

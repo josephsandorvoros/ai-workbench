@@ -5,10 +5,29 @@ from pathlib import Path
 
 import yaml
 
-from hermes_config import connection_settings, key_scope, validate_connection, write_config
+from hermes_config import chat_model_selection, connection_settings, key_scope, validate_connection, write_config
 
 
 class HermesConfigTests(unittest.TestCase):
+    def test_chat_endpoints_have_isolated_routes_and_do_not_change_default_or_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            config = {"model": {"provider": "openrouter", "default": "default-model"},
+                      "platform_toolsets": {"cli": ["file", "terminal"]}, "mcp_servers": {"example": {"enabled": True}},
+                      "model_aliases": {"personal": "keep-me"}}
+            (home / "config.yaml").write_text(yaml.safe_dump(config))
+            first = chat_model_selection(home, {"model": "same"}, base_url="https://first.example/v1", api_key="first-key")
+            second = chat_model_selection(home, {"model": "same"}, base_url="https://second.example/v1")
+            rotated = chat_model_selection(home, {"model": "same"}, base_url="https://first.example/v1", api_key="rotated-key")
+            self.assertEqual(first, chat_model_selection(home, {"model": "same"}, base_url="https://first.example/v1", api_key="first-key"))
+            self.assertEqual(len({first, second, rotated}), 3)
+            saved = yaml.safe_load((home / "config.yaml").read_text())
+            for key in ("model", "platform_toolsets", "mcp_servers"):
+                self.assertEqual(saved[key], config[key])
+            self.assertEqual(saved["model_aliases"]["personal"], "keep-me")
+            self.assertEqual(saved["model_aliases"][second]["api_key"], "no-key-required")
+            self.assertEqual((home / "config.yaml").stat().st_mode & 0o777, 0o600)
+
     def test_saved_settings_survive_environment_defaults_and_preserve_other_config(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

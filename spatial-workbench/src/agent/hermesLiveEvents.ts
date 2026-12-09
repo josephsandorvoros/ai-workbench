@@ -26,6 +26,12 @@ export interface HermesLiveApproval {
   choices: string[];
 }
 
+export interface HermesLiveInput {
+  id: string;
+  method: string;
+  params: Record<string, unknown>;
+}
+
 export interface HermesLiveUsage {
   inputTokens: number;
   contextUsed: number;
@@ -48,10 +54,13 @@ export interface HermesLiveSubagent {
 
 export interface HermesLiveTurn {
   text: string;
+  model: string;
   reasoning: string;
   status: string;
   tools: HermesLiveTool[];
   approvals: HermesLiveApproval[];
+  inputs: HermesLiveInput[];
+  warnings: string[];
   subagents: HermesLiveSubagent[];
   usage: HermesLiveUsage | null;
   done: boolean;
@@ -60,7 +69,7 @@ export interface HermesLiveTurn {
 }
 
 export function emptyHermesTurn(): HermesLiveTurn {
-  return { text: "", reasoning: "", status: "", tools: [], approvals: [], subagents: [], usage: null, done: false, outcome: null, error: "" };
+  return { text: "", model: "", reasoning: "", status: "", tools: [], approvals: [], inputs: [], warnings: [], subagents: [], usage: null, done: false, outcome: null, error: "" };
 }
 
 const MAX_TOOL_OUTPUT = 2000;
@@ -140,6 +149,8 @@ export function parseHermesUsage(raw: unknown): HermesLiveUsage | null {
 export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): HermesLiveTurn {
   const p = event.payload || {};
   switch (event.type) {
+    case "message.start":
+      return { ...emptyHermesTurn(), model: turn.model, subagents: turn.subagents };
     case "message.delta":
       return { ...turn, text: turn.text + str(p.text), status: "" };
     case "message.interim": {
@@ -191,10 +202,20 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
         }],
       };
     }
+    case "input.request":
+      return !str(p.id) || turn.inputs.some((input) => input.id === p.id) ? turn
+        : { ...turn, inputs: [...turn.inputs, { id: str(p.id), method: str(p.method), params: p }] };
+    case "client.unsupported": {
+      const message = str(p.message);
+      return !message || turn.warnings.includes(message) ? turn : { ...turn, warnings: [...turn.warnings, message] };
+    }
     case "request.cancel":
-      return { ...turn, approvals: turn.approvals.filter((approval) => approval.id !== str(p.id)) };
+      return { ...turn, approvals: turn.approvals.filter((approval) => approval.id !== str(p.id)),
+        inputs: turn.inputs.filter((input) => input.id !== str(p.id)) };
     case "session.usage":
       return { ...turn, usage: parseHermesUsage(p.usage) ?? turn.usage };
+    case "session.info":
+      return { ...turn, model: str(p.model) || turn.model };
     case "subagent.spawn_requested":
     case "subagent.start":
     case "subagent.progress":
@@ -213,6 +234,7 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
         usage: parseHermesUsage(p.usage) ?? turn.usage,
         status: "",
         approvals: [],
+        inputs: [],
         done: true,
         outcome,
         error: outcome === "error" ? str(p.error) || str(p.failure_reason) || "Hermes reported an error" : "",
@@ -221,7 +243,8 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
     case "error":
       return { ...turn, error: str(p.message) };
     case "connection.closed":
-      return turn.done ? turn : { ...turn, done: true, outcome: "lost", error: turn.error || "Lost connection to Hermes." };
+      return { ...turn, inputs: [], approvals: [], done: true, outcome: turn.outcome ?? "lost",
+        error: turn.error || (turn.done ? "" : "Lost connection to Hermes.") };
     default:
       return turn;
   }

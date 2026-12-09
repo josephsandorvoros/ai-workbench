@@ -90,6 +90,34 @@ def save_config(home, config):
         Path(temporary).unlink(missing_ok=True)
 
 
+def chat_model_selection(home, connection, *, base_url="", api_key=""):
+    """Resolve chat inference without changing the shared Hermes tools or default model."""
+    model = connection.get("model")
+    if not isinstance(model, str) or not model.strip() or len(model) > 200 or any(char.isspace() for char in model):
+        raise ValueError("Select a model in Agent Workbench before sending a message")
+    if base_url:
+        base_url = validate_endpoint(base_url).rstrip("/")
+        alias = "workbench-" + hashlib.sha256(f"{base_url}\n{model}\n{api_key}".encode()).hexdigest()[:24]
+        entry = {"model": model, "provider": "custom", "base_url": base_url,
+                 "api_key": api_key or "no-key-required"}
+        config = read_config(home)
+        aliases = config.setdefault("model_aliases", {})
+        if not isinstance(aliases, dict):
+            raise ValueError("Hermes model_aliases must be a mapping")
+        if alias in aliases and aliases[alias] != entry:
+            previous = aliases[alias]
+            if not isinstance(previous, dict) or any(previous.get(key) != entry[key] for key in ("model", "provider", "base_url")):
+                raise ValueError("A Workbench model alias conflicts with an existing Hermes alias")
+        if aliases.get(alias) != entry:
+            aliases[alias] = entry
+            save_config(home, config)
+        return alias
+    provider = connection.get("provider")
+    if not isinstance(provider, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", provider):
+        raise ValueError("Select a Hermes inference provider in Agent Workbench")
+    return f"{model} --provider {provider} --session"
+
+
 def write_config(env, home):
     connection = connection_settings(env, home)
     if not connection["override_set"] and not env.get("LLM_BASE_URL", "").strip():

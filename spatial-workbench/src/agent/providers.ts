@@ -3,15 +3,8 @@ import { executeShellCommand, getRuntimeConfig } from "../api/tauriCommands";
 /**
  * Agent provider configuration for AI Workbench.
  *
- * Three harnesses are supported:
- *  - "api":     any OpenAI-compatible endpoint (the local Hermes model,
- *               Ollama, vLLM, llama.cpp, or a remote API).
- *  - "hermes":  the local Hermes agent CLI, run one-shot per turn.
- *  - "opencode": the local OpenCode CLI, run one-shot per turn.
- *
- * CLI harnesses execute through the Tauri desktop shell when available,
- * otherwise through the dashboard terminal API (which requires the
- * terminal token).
+ * Chat always uses the shared Hermes agent. API settings select its inference
+ * endpoint; legacy CLI settings remain readable for existing saved profiles.
  */
 
 export type ProviderKind = "api" | "hermes" | "opencode";
@@ -49,18 +42,18 @@ export interface AgentProviderConfig {
 
 export const DEFAULT_PROVIDER_CONFIG: AgentProviderConfig = {
   kind: "api",
-  baseUrl: "/llm",
-  model: "",
+  baseUrl: "/hermes-gw",
+  model: "hermes-agent",
   apiKey: "",
   cliPath: "",
   workdir: "",
   cliArgs: "",
   terminalToken: "",
   cliTimeoutSeconds: 300,
-  shareHermesContext: true,
+  shareHermesContext: false,
   agentMode: "ask",
-  allowLocalBoard: true,
-  allowWebFetch: true,
+  allowLocalBoard: false,
+  allowWebFetch: false,
 };
 
 const STORAGE_KEY = "homelabSpatialWorkbench.agentProvider.v1";
@@ -197,11 +190,13 @@ export function endpointFor(config: AgentProviderConfig): { baseUrl: string; api
 export function providerLabel(config: AgentProviderConfig): string {
   switch (config.kind) {
     case "api":
-      return `API · ${config.model || "no model"} @ ${config.baseUrl || "no endpoint"}`;
+      return config.baseUrl.replace(/\/+$/, "") === "/hermes-gw"
+        ? `Hermes · ${config.model === "hermes-agent" ? "configured model" : config.model || "configured model"}`
+        : `Model API · ${config.model || "no model"} @ ${config.baseUrl || "no endpoint"}`;
     case "hermes":
-      return `Hermes CLI · ${config.cliPath || "hermes"}`;
+      return "Hermes · configured model";
     case "opencode":
-      return `OpenCode CLI · ${config.cliPath || "opencode"}`;
+      return "Legacy OpenCode chat selection · choose Hermes inference";
   }
 }
 

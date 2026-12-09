@@ -1,40 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 
 import { HermesClient, type HermesContextUsage } from "../agent/hermesClient";
-import { endpointFor, loadProviderProfiles, providerLabel, resolveCliPath, runCliTurn } from "../agent/providers";
+import { endpointFor, loadProviderProfiles, providerLabel } from "../agent/providers";
 import {
   PROVIDER_SETTINGS_READY_EVENT,
   applyProviderProfile,
+  saveAgentProviderNow,
   useAgentProvider,
   updateAgentProvider,
 } from "../agent/agentStore";
-import { fetchAgentSkills, fetchModelContext, type AgentSkill } from "../agent/agentData";
+import { fetchAgentSkills, type AgentSkill } from "../agent/agentData";
 import {
-  compressConversation,
   estimateTokens,
   formatTokenCount,
-  shouldCompress,
 } from "../agent/contextBudget";
 import {
   BUILTIN_SLASH_ITEMS,
   buildHelpText,
   buildSkillPrompt,
-  buildSkillPromptHeader,
   filterSlashItems,
   parseGatewaySlashCommand,
   parseSlashQuery,
   type SlashItem,
 } from "../agent/slashMenu";
-import type { ChatMessage as ChatMlMessage } from "../agent/chatml";
-import { fetchSharedHermesContext } from "../agent/sharedContext";
 import { OPENUI_INSTRUCTIONS, openUIActionDraft } from "../agent/openui";
 import { canvasContextPrompt, type ActiveCanvasContext } from "../agent/activeCanvasContext";
-import { LOCAL_VISUAL_TOOLS } from "../agent/boardTools";
-import { executeTool } from "../agent/toolExecutor";
 import { compatClient } from "../api/compatClient";
 import { followHermesTurn, hermesLive } from "../api/hermesLiveClient";
 import type { HermesActivity } from "../agent/hermesActivity";
-import { applyHermesEvent, emptyHermesTurn, type HermesLiveSubagent } from "../agent/hermesLiveEvents";
+import { applyHermesEvent, emptyHermesTurn, type HermesLiveTurn } from "../agent/hermesLiveEvents";
 import { fetchSpeechVoices, synthesizeSpeech, transcribeSpeech } from "../api/speechClient";
 import { MAX_SPEECH_RECORDING_BYTES, MAX_SPEECH_RECORDING_MS, recordingMimeType, textForSpeech, type SpeechVoice } from "../agent/speech";
 import { browserRecognitionConstructor, browserSpeechChunks, startBrowserDictation } from "../agent/browserSpeech";
@@ -58,18 +52,17 @@ import {
   buildContextPrompt,
   buildFollowUps,
   filterMentionItems,
-  isMutatingTool,
   parseContextChips,
   parseMentionQuery,
-  summarizeToolCall,
-  truncateOutput,
   type MentionItem,
 } from "../agent/toolCallSummary";
 import { Markdown } from "./Markdown";
 import { ToolCallCard } from "./ToolCallCard";
 import { MentionMenu } from "./MentionMenu";
-import { ModelPicker, ModePicker } from "./ChatPickers";
+import { ModelPicker } from "./ChatPickers";
 import { Icon, type IconName } from "./Icon";
+import { HermesRequestCard } from "./HermesRequestCard";
+import { useProviderCatalog } from "./ProviderModelPicker";
 
 type ChatMessage = SavedChatMessage;
 
@@ -155,35 +148,6 @@ function formatTime(timestamp: number) {
   return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-/**
- * Build a self-contained prompt for CLI harnesses (Hermes / OpenCode),
- * which run one-shot and do not keep conversation state.
- * No persona is injected here — the harness (e.g. Hermes) supplies its own
- * system prompt; we only pass the conversation history and the request.
- */
-function buildCliPrompt(history: ChatMessage[], userText: string): string {
-  const parts: string[] = [];
-  const recent = history
-    .filter((message) => message.role !== "system")
-    .slice(-8)
-    .map((message) => `${message.role === "user" ? "user" : "assistant"}: ${message.content}`)
-    .join("\n");
-  if (recent) {
-    parts.push(`Conversation so far:\n${recent}`);
-  }
-  parts.push(`Current request:\n${userText}`);
-  return parts.join("\n\n");
-}
-
-function extractLegacyBashCalls(text: string): string[] {
-  const commands: string[] = [];
-  const pattern = /<function=Bash>[\s\S]*?<parameter=command>\s*([\s\S]*?)\s*<\/parameter>[\s\S]*?<\/function>/g;
-  for (const match of text.matchAll(pattern)) {
-    if (match[1]?.trim()) commands.push(match[1].trim());
-  }
-  return commands;
-}
-
 // ---------------------------------------------------------------------------
 // Chat slash commands — typed in the chat input, handled locally (no model).
 // ---------------------------------------------------------------------------
@@ -217,15 +181,6 @@ async function copyText(text: string): Promise<boolean> {
     } catch (_fallbackError) {
       return false;
     }
-  }
-}
-
-/** Pretty-print tool arguments for the card's collapsed "Arguments" section. */
-function formatArgs(args: Record<string, unknown>): string {
-  try {
-    return JSON.stringify(args, null, 2);
-  } catch (_error) {
-    return String(args);
   }
 }
 
@@ -268,26 +223,14 @@ function buildSlashItems(
   return items;
 }
 
-function toolsListText(): string {
-  const lines = [`Agent tools (${LOCAL_VISUAL_TOOLS.length}):`, ""];
-  for (const tool of LOCAL_VISUAL_TOOLS) {
-    const firstLine = tool.description.split("\n")[0].slice(0, 90);
-    lines.push(`  ${tool.name.padEnd(22)} ${firstLine}`);
-  }
-  return lines.join("\n");
-}
-
 function providerInfoText(config: ReturnType<typeof useAgentProvider>): string {
   const lines = [
     `Provider: ${providerLabel(config)}`,
-    `  Harness:   ${config.kind}`,
+    "  Tool runner: Hermes (shared service)",
     `  Base URL:  ${config.baseUrl || "—"}`,
     `  Model:     ${config.model || "—"}`,
     `  API key:   ${config.apiKeySet ? "set (server-side)" : "not set"}`,
-    `  Mode:      ${config.agentMode}`,
-    `  Board tools:  ${config.allowLocalBoard ? "on" : "off"}`,
-    `  Web fetch:    ${config.allowWebFetch ? "on" : "off"}`,
-    `  Share ctx:    ${config.shareHermesContext ? "on" : "off"}`,
+    "  Tools and approvals: native Hermes configuration; /tools lists the inventory",
   ];
   return lines.join("\n");
 }
@@ -314,18 +257,16 @@ function handleSlashCommand(
       return buildHelpText();
     case "/clear":
       actions.clear();
-      return null;
+      return "";
     case "/new":
       actions.newChat();
-      return null;
-    case "/tools":
-      return toolsListText();
+      return "";
     case "/provider":
     case "/status":
       return providerInfoText(config);
     case "/stop":
       actions.stop();
-      return null;
+      return "";
     default:
       if (arg) return null; // "/foo bar" — not a command, send to the model
       return `Unknown command "${rawName}". Type /help to list available commands.`;
@@ -334,7 +275,8 @@ function handleSlashCommand(
 
 export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasSyncError, onOpenCanvasItem }: AgentChatProps) {
   const providerConfig = useAgentProvider();
-  const isGatewayProvider = providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw";
+  const nativeInference = providerConfig.kind === "hermes" || providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw";
+  const nativeCatalog = useProviderCatalog("hermes", nativeInference);
   const [savedSessions, setSavedSessions] = useState<SavedChatSession[]>(loadSavedChatSessions);
   const [activeSessionId, setActiveSessionId] = useState(() => {
     try {
@@ -382,11 +324,10 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   const [reasoningText, setReasoningText] = useState("");
   const [liveActivity, setLiveActivity] = useState<(HermesActivity & { chatId: string }) | null>(null);
   const [subagentActivity, setSubagentActivity] = useState<{
-    chatId: string; agents: HermesLiveSubagent[]; lastEventAt: number | null; error: string; notice: string;
+    chatId: string; turn: HermesLiveTurn; lastEventAt: number | null; error: string; notice: string;
   } | null>(null);
   const hasMessages = messages.length > 0;
   useEffect(() => {
-    if (!isGatewayProvider || providerConfig.kind !== "api" || (!hasMessages && !isThinking)) return;
     const controller = new AbortController();
     const chatId = activeSessionId;
     let cursor = 0;
@@ -400,37 +341,41 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           const batch = await hermesLive.events(chatId, cursor, initial ? 0 : 25, controller.signal);
           initial = false;
           cursor = batch.cursor;
-          const events = batch.events.filter((event) => event.type.startsWith("subagent."));
+          const events = batch.events.filter((event) => event.type.startsWith("subagent.")
+            || ["input.request", "approval.request", "request.cancel", "client.unsupported",
+              "message.start", "message.complete", "connection.closed", "session.info"].includes(event.type));
           for (const event of events) turn = applyHermesEvent(turn, event);
           if (events.length) lastEventAt = Date.now();
-          if (batch.truncated) warning = "Older subagent activity may no longer be available.";
-          const error = batch.closed ? "Connection to Hermes closed; subagent activity may be out of date." : "";
-          setSubagentActivity({ chatId, agents: turn.subagents, lastEventAt, error, notice: warning });
+          if (batch.truncated) warning = "Older Hermes activity may no longer be available.";
+          const error = batch.closed ? "Connection to Hermes closed; activity may be out of date." : "";
+          setSubagentActivity({ chatId, turn, lastEventAt, error, notice: warning });
           if (batch.closed) return;
-        } while (isThinking || turn.subagents.some((agent) => agent.status === "queued" || agent.status === "running"));
+          if (!isThinking && !batch.running && !turn.inputs.length && !turn.approvals.length
+            && !turn.subagents.some((agent) => agent.status === "queued" || agent.status === "running")) return;
+        } while (!controller.signal.aborted);
       } catch (error) {
         if (!controller.signal.aborted) {
-          setSubagentActivity({ chatId, agents: turn.subagents, lastEventAt, error: `Subagent activity unavailable: ${String(error)}`, notice: warning });
+          setSubagentActivity({ chatId, turn, lastEventAt, error: `Hermes activity unavailable: ${String(error)}`, notice: warning });
         }
       }
     }
     void watch();
     return () => controller.abort();
-  }, [activeSessionId, isGatewayProvider, providerConfig.kind, hasMessages, isThinking]);
+  }, [activeSessionId, hasMessages, isThinking]);
   useEffect(() => {
-    const current = isGatewayProvider && liveActivity?.chatId === activeSessionId ? liveActivity : null;
-    const subagents = isGatewayProvider && subagentActivity?.chatId === activeSessionId ? subagentActivity : null;
-    const turn = current?.turn ?? (subagents?.agents.length ? emptyHermesTurn() : null);
+    const current = liveActivity?.chatId === activeSessionId ? liveActivity : null;
+    const subagents = subagentActivity?.chatId === activeSessionId ? subagentActivity : null;
+    const turn = current?.turn ?? subagents?.turn ?? null;
     onHermesActivityChange?.({
-      enabled: isGatewayProvider && providerConfig.kind === "api",
-      running: isGatewayProvider && isThinking,
+      enabled: true,
+      running: isThinking,
       startedAt: current?.startedAt ?? null,
       lastEventAt: Math.max(current?.lastEventAt ?? 0, subagents?.lastEventAt ?? 0) || null,
-      turn: turn && subagents ? { ...turn, subagents: subagents.agents } : turn,
+      turn: turn && subagents ? { ...turn, subagents: subagents.turn.subagents } : turn,
       error: current?.error || subagents?.error || "",
       notice: subagents?.notice || "",
     });
-  }, [activeSessionId, isGatewayProvider, providerConfig.kind, isThinking, liveActivity, subagentActivity, onHermesActivityChange]);
+  }, [activeSessionId, isThinking, liveActivity, subagentActivity, onHermesActivityChange]);
   const [steerInput, setSteerInput] = useState("");
   const [steerBusy, setSteerBusy] = useState(false);
   const [steerMessage, setSteerMessage] = useState<string | null>(null);
@@ -445,14 +390,10 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   const imagesByMessage = useRef(new Map<string, string[]>());
   /** Follow-up suggestion chips shown after the last assistant answer. */
   const [followUps, setFollowUps] = useState<string[]>([]);
-  /** Model context window (tokens) pulled from the backend; 0 = unknown. */
-  const [contextLength, setContextLength] = useState<number>(0);
   /** Prompt-token usage reported by Hermes for the last completed gateway turn. */
   const [lastTurnInputTokens, setLastTurnInputTokens] = useState<number | null>(null);
   /** Current context occupancy reported by the Hermes gateway, when available. */
   const [gatewayContext, setGatewayContext] = useState<HermesContextUsage | null>(null);
-  /** Transient notice shown when the conversation was auto-compressed. */
-  const [contextNotice, setContextNotice] = useState<string | null>(null);
   /** "Jump to latest" pill: shown when the user scrolled up during a stream. */
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -482,8 +423,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   /** Abort controller for the in-flight turn; the Stop button aborts it. */
   const abortRef = useRef<AbortController | null>(null);
   const stopRequestedRef = useRef(false);
-  /** Pending mutating tool calls awaiting inline approval (ask mode). */
-  const pendingApprovals = useRef(new Map<string, { resolve: (approved: boolean) => void }>());
   /** Last user message text, for the "regenerate" action. */
   const lastUserTextRef = useRef("");
 
@@ -606,6 +545,11 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
 
   // Refresh the model list when the API endpoint changes.
   useEffect(() => {
+    if (nativeInference) {
+      setMenuModels(nativeCatalog.catalog?.providers.flatMap(provider =>
+        provider.models.map(model => `${provider.id}:${model.id}`)) || []);
+      return;
+    }
     if (providerConfig.kind !== "api" || !providerConfig.baseUrl) {
       setMenuModels([]);
       return;
@@ -625,26 +569,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     return () => {
       cancelled = true;
     };
-  }, [providerConfig.kind, providerConfig.baseUrl, providerConfig.apiKeySet]);
-
-  // Pull the model's context window on mount so the meter and auto-compression
-  // know the real budget. Fails silently — the meter just stays hidden.
-  useEffect(() => {
-    let cancelled = false;
-    fetchModelContext()
-      .then((info) => {
-        if (!cancelled && info.ok && info.context_length > 0) {
-          setContextLength(info.context_length);
-        }
-      })
-      .catch(() => {
-        // Backend unavailable (e.g. Tauri shell without the dashboard) — the
-        // context meter simply stays hidden and compression is disabled.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [providerConfig.kind, providerConfig.baseUrl, providerConfig.apiKeySet, nativeInference, nativeCatalog.catalog]);
 
   useEffect(() => {
     setGatewayContext(null);
@@ -655,13 +580,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   const estimatedTokens = estimateTokens(
     messages.map((message) => ({ role: message.role, content: message.content })),
   );
-
-  // Auto-clear the compression notice a few seconds after it appears.
-  useEffect(() => {
-    if (!contextNotice) return;
-    const timer = window.setTimeout(() => setContextNotice(null), 6000);
-    return () => window.clearTimeout(timer);
-  }, [contextNotice]);
 
   // Keep the highlighted item in range as the filtered list changes.
   useEffect(() => {
@@ -688,13 +606,8 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     if (item.kind === "skill") {
       const skill = menuSkills.find((candidate) => candidate.name === item.skillName);
       if (skill) {
-        if (isGatewayProvider) {
-          setInput(`/${skill.name} `);
-          setMenuNotice(`Hermes will load the "${skill.name}" skill — add your task, then send.`);
-          return;
-        }
-        setInput(buildSkillPromptHeader(skill));
-        setMenuNotice(`Skill "${skill.name}" loaded — add your task, then send.`);
+        setInput(`/${skill.name} `);
+        setMenuNotice(`Hermes will load the "${skill.name}" skill — add your task, then send.`);
       }
       return;
     }
@@ -755,7 +668,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
 
   function handleStop() {
     const run = loadActiveHermesRuns()[activeSessionId];
-    if (run?.runId.startsWith("live:") || isGatewayProvider && !run) {
+    if (run?.runId.startsWith("live:") || !run) {
       stopRequestedRef.current = true;
       setReasoningText("Stopping Hermes...");
       setSteerMessage("Stop requested for the current turn.");
@@ -1318,16 +1231,11 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       return next;
     });
     setReasoningText("Hermes is working...");
-    const decided = new Map<string, "done" | "denied">();
-    const config = providerConfig;
     const turn = await followHermesTurn(chatId, Number(run.runId.slice(5)) || 0, (current, hasEvents) => {
       setLiveActivity((previous) => previous?.chatId === chatId ? {
         ...previous,
         lastEventAt: hasEvents ? Date.now() : previous.lastEventAt,
-        turn: {
-          ...current,
-          approvals: config.agentMode === "ask" ? current.approvals.filter((approval) => !decided.has(approval.id)) : [],
-        },
+        turn: current,
       } : previous);
       const toolCalls: ToolCallRecord[] = [
         ...current.tools.map((tool) => ({
@@ -1337,13 +1245,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           args: tool.args,
           status: tool.status,
           output: tool.output,
-        })),
-        ...current.approvals.map((approval) => ({
-          id: approval.id,
-          name: approval.toolName,
-          summary: [approval.description, approval.command].filter(Boolean).join(": "),
-          args: approval.command,
-          status: decided.get(approval.id) ?? ("pending" as const),
         })),
       ];
       patchMessage(run.assistantId, {
@@ -1363,17 +1264,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             estimated: current.usage.estimated,
           });
         }
-      }
-      for (const approval of current.approvals) {
-        if (decided.has(approval.id) || pendingApprovals.current.has(approval.id)) continue;
-        void askToolApproval(approval.id, config).then((approved) => {
-          decided.set(approval.id, approved ? "done" : "denied");
-          setLiveActivity((previous) => previous?.chatId === chatId && previous.turn ? {
-            ...previous,
-            turn: { ...previous.turn, approvals: previous.turn.approvals.filter((item) => item.id !== approval.id) },
-          } : previous);
-          return hermesLive.respond(chatId, approval.id, approved ? "once" : "deny");
-        }).catch(() => undefined);
       }
     }, signal);
     const content = turn.outcome === "complete"
@@ -1429,9 +1319,8 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
 
   useEffect(() => {
     const run = loadActiveHermesRuns()[activeSessionId];
-    if (!run || providerConfig.kind !== "api" || providerConfig.baseUrl.replace(/\/+$/, "") !== "/hermes-gw") return;
-    const endpoint = endpointFor(providerConfig);
-    const client = new HermesClient({ baseUrl: endpoint.baseUrl, model: providerConfig.model, apiKey: endpoint.apiKey });
+    if (!run) return;
+    const client = new HermesClient({ baseUrl: "/hermes-gw", model: "hermes-agent" });
     const controller = new AbortController();
     abortRef.current = controller;
     setIsThinking(true);
@@ -1514,35 +1403,20 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     setMessages((current) => current.map((message) => (message.id === id ? { ...message, ...patch } : message)));
   }
 
-  /** Resolve a pending inline tool approval (Approve/Deny on the card). */
-  function resolveToolApproval(id: string, approved: boolean) {
-    const pending = pendingApprovals.current.get(id);
-    if (pending) {
-      pendingApprovals.current.delete(id);
-      pending.resolve(approved);
-    }
-  }
-
-  /** Ask (or auto-decide) whether a mutating tool may run. */
-  function askToolApproval(recordId: string, config: ReturnType<typeof useAgentProvider>): Promise<boolean> {
-    if (config.agentMode === "auto") return Promise.resolve(true);
-    if (config.agentMode === "plan") return Promise.resolve(false);
-    // "ask" mode: wait for the inline Approve/Deny on the tool card.
-    return new Promise<boolean>((resolve) => {
-      pendingApprovals.current.set(recordId, { resolve });
-    });
-  }
-
-  const label = labelOverride ?? providerLabel(providerConfig);
+  const requestsTurn = subagentActivity?.chatId === activeSessionId ? subagentActivity.turn : null;
+  const actualModel = requestsTurn?.model || (liveActivity?.chatId === activeSessionId ? liveActivity.turn?.model : "");
+  const label = labelOverride ?? (actualModel ? `Hermes · ${actualModel}` : `Hermes tools · ${providerLabel(providerConfig)}`);
 
   async function sendMessage(overrideText?: string) {
     const attachments = overrideText === undefined ? pendingAttachments : [];
     const rawText = (overrideText ?? input).trim() || (attachments.length > 0 ? "Please look at the attached files." : "");
     if (!rawText || isThinking || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech) return;
+    const previous = messages.flatMap(message => message.role === "user" || message.role === "assistant"
+      ? [{ role: message.role, content: message.content }] : []);
 
     // A Hermes command can resolve to a prompt (skills, /plan, /queue, ...) that runs as a normal turn.
     let commandPrompt: string | null = null;
-    const gatewayCommand = isGatewayProvider ? parseGatewaySlashCommand(rawText) : null;
+    const gatewayCommand = parseGatewaySlashCommand(rawText);
     if (gatewayCommand) {
       setInput("");
       setFollowUps([]);
@@ -1558,7 +1432,8 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         ]);
       };
       try {
-        const result = await hermesLive.command(activeSessionId, gatewayCommand);
+        await saveAgentProviderNow();
+        const result = await hermesLive.command(activeSessionId, gatewayCommand, previous);
         if (result.type === "send") {
           commandPrompt = result.message;
           if (result.notice) setMenuNotice(result.notice);
@@ -1591,6 +1466,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     if (slashReply !== null) {
       setInput("");
       setFollowUps([]);
+      if (!slashReply) return;
       setMessages((current) => [
         ...current,
         { id: `user-${Date.now()}`, role: "user", content: rawText, timestamp: Date.now() },
@@ -1624,12 +1500,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     };
     if (images.length > 0) imagesByMessage.current.set(userMessage.id, images);
     const history = [...messages, userMessage];
-    // What the model sees: this turn carries the context/attachment preamble and images.
-    const apiHistory: ChatMlMessage[] = history.map((message) => ({
-      role: message.role,
-      content: message.id === userMessage.id ? modelPromptText : message.content,
-      images: imagesByMessage.current.get(message.id),
-    }));
     setMessages(history);
     setInput("");
     setContextChips([]);
@@ -1650,222 +1520,23 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     const signal = abortController.signal;
 
     try {
-      if (providerConfig.kind === "api") {
-        // The Hermes gateway runs the FULL agent (its own tools, skills, and
-        // memory) — a single turn can take minutes. Use streaming (SSE with
-        // live __status__ progress) and a long timeout instead of the short
-        // non-streaming call used for bare model endpoints.
-        const isGateway = isGatewayProvider;
-        const endpoint = endpointFor(providerConfig);
-        const client = new HermesClient({
-          baseUrl: endpoint.baseUrl,
-          model: providerConfig.model,
-          apiKey: endpoint.apiKey,
-          timeoutMs: 60_000,
-        });
-        if (!client.available) {
-          throw new Error("API provider is not configured (Base URL and Model are required in Agent Workbench).");
-        }
-        // No injected system prompt — the harness/model owns its own persona.
-        const sharedContext =
-          providerConfig.shareHermesContext && !isGateway
-            ? await fetchSharedHermesContext(providerConfig.agentMode)
-            : null;
-        let convo: ChatMlMessage[] = sharedContext ? [sharedContext, ...apiHistory] : apiHistory;
-        // Auto-compression: if the conversation is approaching the model's
-        // context window, collapse older turns into a rolling summary so the
-        // stream doesn't drop mid-generation. The visible transcript is left
-        // untouched — only what we send to the model is compressed.
-        if (!isGateway && contextLength > 0 && shouldCompress(estimateTokens(convo), contextLength)) {
-          convo = compressConversation(convo);
-          setContextNotice(
-            `🗜️ Context near the ${formatTokenCount(contextLength)}-token limit — older turns were summarized to keep the agent running.`,
-          );
-        }
-        const assistantId = `assistant-${Date.now()}`;
-        let streamedReasoning = "";
-        let streamedText = "";
-        const gatewaySessionStorageKey = `spatial-workbench.hermes-session.${activeSessionId}`;
-        const gatewaySessionId = isGateway ? window.sessionStorage.getItem(gatewaySessionStorageKey) || undefined : undefined;
-        // Seed an empty assistant bubble and fill it in as the SSE stream
-        // arrives, so the reply renders token-by-token.
-        setMessages((current) => [
-          ...current,
-          { id: assistantId, role: "assistant", content: "", timestamp: Date.now() },
-        ]);
-        if (isGateway) {
-          const started = await hermesLive.prompt(activeSessionId, modelPromptText, images);
-          const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
-          saveActiveHermesRun(activeSessionId, run);
-          if (stopRequestedRef.current) handleStop();
-          await watchLiveHermesTurn(activeSessionId, run, signal);
-          return;
-        }
-        if (!isGateway && (providerConfig.allowLocalBoard || providerConfig.allowWebFetch)) {
-          let toolConvo = [...convo];
-          let reply = "";
-          const toolRecords: ToolCallRecord[] = [];
-          for (let iteration = 0; iteration < 6; iteration += 1) {
-            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-            setReasoningText(iteration === 0 ? "Planning with available tools…" : "Working with available tools…");
-            const result = await client.chat(toolConvo, LOCAL_VISUAL_TOOLS, { maxTokens: 1024, signal });
-            reply = result.text;
-            if (result.toolCalls.length === 0) break;
-
-            toolConvo = [
-              ...toolConvo,
-              {
-                role: "assistant",
-                content: result.text,
-                tool_calls: result.toolCalls.map((call) => ({
-                  id: call.id,
-                  type: "function" as const,
-                  function: { name: call.name, arguments: JSON.stringify(call.arguments) },
-                })),
-              },
-            ];
-            for (const call of result.toolCalls) {
-              const mutating = isMutatingTool(call.name);
-              const record: ToolCallRecord = {
-                id: call.id,
-                name: call.name,
-                summary: summarizeToolCall(call.name, call.arguments),
-                args: formatArgs(call.arguments),
-                // Mutating calls in "ask" mode wait for inline approval first.
-                status: mutating && providerConfig.agentMode === "ask" ? "pending" : "running",
-              };
-              toolRecords.push(record);
-              patchMessage(assistantId, { toolCalls: [...toolRecords] });
-
-              let output: string;
-              if (mutating && providerConfig.agentMode === "plan") {
-                output = "Plan mode: tool was not executed. Describe the proposed change for approval.";
-                record.status = "denied";
-              } else if (mutating && !(await askToolApproval(record.id, providerConfig))) {
-                output = "User denied this change.";
-                record.status = "denied";
-              } else {
-                record.status = "running";
-                patchMessage(assistantId, { toolCalls: [...toolRecords] });
-                if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-                const toolResult = await executeTool(call.name, call.arguments, providerConfig.terminalToken);
-                output = toolResult.output;
-                record.status = toolResult.ok ? "done" : "error";
-              }
-              record.output = truncateOutput(output);
-              patchMessage(assistantId, { toolCalls: [...toolRecords] });
-              toolConvo.push({ role: "tool", content: output, tool_call_id: call.id, name: call.name });
-            }
-          }
-          patchMessage(assistantId, {
-            content: reply || streamedReasoning || "(empty response)",
-            reasoning: streamedReasoning || undefined,
-          });
-          setFollowUps(buildFollowUps(reply));
-          speakCompletedReply(assistantId, reply);
-          return;
-        }
-        const streamed = await client.chatStream(
-          convo,
-          {
-            onDelta: (chunk) => {
-              setReasoningText("");
-              streamedText += chunk;
-              patchMessage(assistantId, { content: streamedText });
-            },
-            onReasoning: (chunk) => {
-              streamedReasoning += chunk;
-              setReasoningText(streamedReasoning);
-              patchMessage(assistantId, { reasoning: streamedReasoning });
-            },
-            onStatus: (status) => setReasoningText(status),
-            onUsage: (usage) => {
-              if (isGateway) setLastTurnInputTokens(usage.promptTokens);
-            },
-            onContext: (context) => {
-              if (isGateway) setGatewayContext(context);
-            },
-            onSessionId: (sessionId) => {
-              if (isGateway) window.sessionStorage.setItem(gatewaySessionStorageKey, sessionId);
-            },
-          },
-          {
-            maxTokens: isGateway ? 4096 : 1024,
-            sessionId: gatewaySessionId,
-            workbenchChatId: isGateway ? activeSessionId : undefined,
-            signal,
-          },
-        );
-        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-        const legacyCommands = extractLegacyBashCalls(streamed);
-        if (legacyCommands.length > 0) {
-          const continuation: ChatMlMessage[] = [
-            ...convo,
-            { role: "assistant", content: streamed },
-          ];
-          const results: string[] = [];
-          const toolRecords: ToolCallRecord[] = [];
-          for (const command of legacyCommands) {
-            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-            const record: ToolCallRecord = {
-              id: `bash-${Date.now()}-${results.length}`,
-              name: "execute_bash_command",
-              summary: summarizeToolCall("execute_bash_command", { command }),
-              args: formatArgs({ command }),
-              status: providerConfig.agentMode === "ask" ? "pending" : "running",
-            };
-            toolRecords.push(record);
-            patchMessage(assistantId, { toolCalls: [...toolRecords] });
-
-            const approved = await askToolApproval(record.id, providerConfig);
-            const output = providerConfig.agentMode === "plan"
-              ? "Plan mode: Bash command was not executed."
-              : approved
-                ? (await executeTool("execute_bash_command", { command }, providerConfig.terminalToken)).output
-                : "User denied the Bash command.";
-            record.status = approved && providerConfig.agentMode !== "plan" ? "done" : "denied";
-            record.output = truncateOutput(output);
-            patchMessage(assistantId, { toolCalls: [...toolRecords] });
-            results.push(output);
-            continuation.push({ role: "tool", name: "Bash", content: output });
-          }
-          const followup = await client.chat(continuation, [], { maxTokens: 1024, signal });
-          const cleaned = followup.text || `Tool result:\n${results.join("\n\n")}`;
-          patchMessage(assistantId, { content: cleaned, reasoning: streamedReasoning || undefined });
-          setFollowUps(buildFollowUps(cleaned));
-          speakCompletedReply(assistantId, cleaned);
-          return;
-        }
-        if (!streamed) {
-          patchMessage(assistantId, {
-            content: streamedReasoning || "(empty response)",
-            reasoning: streamedReasoning || undefined,
-          });
-        } else {
-          setFollowUps(buildFollowUps(streamed));
-          speakCompletedReply(assistantId, streamed);
-        }
-        return;
-      }
-
+      await saveAgentProviderNow();
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const resolved = { ...providerConfig, cliPath: await resolveCliPath(providerConfig) };
-      const result = await runCliTurn(resolved, buildCliPrompt(history, modelPromptText));
-      const reply = result.ok
-        ? result.output
-        : `⚠ CLI harness failed: ${result.error ?? "unknown error"}\n${result.output}`;
       const assistantId = `assistant-${Date.now()}`;
       setMessages((current) => [
         ...current,
-        { id: assistantId, role: "assistant", content: reply, timestamp: Date.now() },
+        { id: assistantId, role: "assistant", content: "", timestamp: Date.now() },
       ]);
-      setFollowUps(buildFollowUps(reply));
-      if (result.ok) speakCompletedReply(assistantId, reply);
+      const started = await hermesLive.prompt(activeSessionId, modelPromptText, images, previous);
+      const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
+      saveActiveHermesRun(activeSessionId, run);
+      if (stopRequestedRef.current) handleStop();
+      await watchLiveHermesTurn(activeSessionId, run, signal);
     } catch (error) {
       const aborted =
         signal.aborted || (error instanceof DOMException && error.name === "AbortError");
       const message = error instanceof Error ? error.message : String(error);
-      if (isGatewayProvider && !aborted) {
+      if (!aborted) {
         setLiveActivity((previous) => ({
           chatId: activeSessionId, enabled: true, running: false,
           startedAt: previous?.chatId === activeSessionId ? previous.startedAt : null,
@@ -1893,10 +1564,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       abortRef.current = null;
       setIsThinking(false);
       setReasoningText("");
-      // Any approvals still pending when the turn ends resolve as denied,
-      // and their cards flip from "pending" to "denied".
-      for (const pending of pendingApprovals.current.values()) pending.resolve(false);
-      pendingApprovals.current.clear();
       setMessages((current) =>
         current.map((message) =>
           message.toolCalls?.some((call) => call.status === "pending")
@@ -1938,11 +1605,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     }
   }
 
-  // Context meter: how full the model's window is, with a color level.
-  const contextPct =
-    contextLength > 0 ? Math.min(100, Math.round((estimatedTokens / contextLength) * 100)) : 0;
-  const contextLevel = contextPct < 50 ? "ok" : contextPct < 70 ? "warn" : "high";
-
   return (
     <section className="agent-chat" aria-label="Agent chat">
       <header className="agent-chat-header">
@@ -1953,8 +1615,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           </span>
         </div>
         <div className="agent-chat-controls">
-          {isGatewayProvider ? (
-            gatewayContext ? (
+          {gatewayContext ? (
               <span
                 className={`context-meter context-meter-${gatewayContext.contextPercent < 50 ? "ok" : gatewayContext.contextPercent < 70 ? "warn" : "high"}`}
                 aria-label={`${gatewayContext.estimated ? "Estimated " : ""}gateway context: ${gatewayContext.contextUsed.toLocaleString()} of ${gatewayContext.contextMax.toLocaleString()} tokens`}
@@ -1983,19 +1644,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               >
                 <span className="context-meter-label">Visible ~{formatTokenCount(estimatedTokens)}</span>
               </span>
-            )
-          ) : contextLength > 0 && (
-            <span
-              className={`context-meter context-meter-${contextLevel}`}
-              title={`~${formatTokenCount(estimatedTokens)} of ${formatTokenCount(contextLength)} tokens estimated. Older turns are auto-summarized as this fills up.`}
-            >
-              <span className="context-meter-bar" aria-hidden="true">
-                <span className="context-meter-fill" style={{ width: `${contextPct}%` }} />
-              </span>
-              <span className="context-meter-label">
-                {formatTokenCount(estimatedTokens)}/{formatTokenCount(contextLength)}
-              </span>
-            </span>
           )}
           <div className="agent-chat-actions">
             <button className="btn secondary small" type="button" onClick={handleNewChat} disabled={isThinking || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech}>
@@ -2034,12 +1682,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               </button>
             ))
           )}
-        </div>
-      )}
-
-      {contextNotice && (
-        <div className="context-notice" role="status">
-          {contextNotice}
         </div>
       )}
 
@@ -2096,8 +1738,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
                             key={call.id}
                             call={call}
                             live={live}
-                            onApprove={(id) => resolveToolApproval(id, true)}
-                            onDeny={(id) => resolveToolApproval(id, false)}
                           />
                         ))}
                       </div>
@@ -2210,6 +1850,16 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         ) : null}
       </div>
 
+      {requestsTurn?.warnings.map(warning =>
+        <div className="document-error" role="alert" key={warning}>{warning}</div>)}
+      {[...(requestsTurn?.inputs ?? []), ...(requestsTurn?.approvals ?? []).map(approval => ({
+        id: approval.id, method: "approval", params: { command: approval.command,
+          description: approval.description, choices: approval.choices },
+      }))].map(request =>
+        <HermesRequestCard key={`${activeSessionId}-${request.id}`} chatId={activeSessionId} request={request}
+          onAnswered={id => setSubagentActivity(current => current?.chatId === activeSessionId
+            ? { ...current, turn: { ...current.turn, inputs: current.turn.inputs.filter(input => input.id !== id),
+              approvals: current.turn.approvals.filter(approval => approval.id !== id) } } : current)} />)}
       {menuNotice && (
         <div className="slash-menu-notice" role="status">
           {menuNotice}
@@ -2224,14 +1874,9 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         {canvasContext && <div className="document-meta" role="status">
           Canvas context: {canvasContext.space}{canvasContext.detail ? ` · ${canvasContext.detail}` : ""}{canvasContext.dirty ? " · unsaved" : ""}
           {!canvasContext.detail && !canvasContext.documentId ? " · workspace name only" : ""}
-          {canvasContext.documentId && (isGatewayProvider
-            ? " · editing requires updated Gateway Workbench tools"
-            : providerConfig.kind !== "api" || !(providerConfig.allowLocalBoard || providerConfig.allowWebFetch)
-              ? " · document editing tools unavailable for this provider"
-              : "")}
+          {canvasContext.documentId && " · editing uses Hermes Workbench tools"}
         </div>}
-        {isThinking && providerConfig.kind === "api" && providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw"
-          && loadActiveHermesRuns()[activeSessionId] ? (
+        {isThinking && loadActiveHermesRuns()[activeSessionId] ? (
           <form className="agent-chat-steer" onSubmit={(event) => void handleSteer(event)}>
             <input
               aria-label="Steer running agent"
@@ -2360,7 +2005,6 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             >
               +
             </button>
-            <ModePicker />
             <ModelPicker models={menuModels} />
             <span className="agent-chat-input-toolbar-spacer" />
             {isThinking && (

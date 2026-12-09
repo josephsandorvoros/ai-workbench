@@ -175,7 +175,7 @@ class HermesLiveHubTests(unittest.TestCase):
         self.assertNotIn("text", events[1]["payload"])
         self.assertEqual(events[2]["payload"]["tool_name"], "terminal")
 
-    def test_approval_requests_surface_as_events_and_answers_go_back(self):
+    def test_approval_and_clarification_requests_surface_and_answers_go_back(self):
         fake = FakeHermes()
         hub = self.hub(fake)
         hub.open("chat-1")
@@ -183,20 +183,171 @@ class HermesLiveHubTests(unittest.TestCase):
                         "params": {"session_id": "rt-1", "request_id": "r1", "command": "rm -rf x"}})
         fake.inbox.put({"jsonrpc": "2.0", "id": "srq-2", "method": "clarify",
                         "params": {"session_id": "rt-1", "questions": []}})
-        events = hub.events("chat-1", 0, 2)["events"]
+        events = []
+        deadline = time.time() + 2
+        while len(events) < 2 and time.time() < deadline:
+            events += hub.events("chat-1", events[-1]["seq"] if events else 0, 0.1)["events"]
         self.assertEqual(events[0]["type"], "approval.request")
         self.assertEqual(events[0]["payload"]["id"], "srq-1")
         hub.respond("chat-1", "srq-1", "once")
+        hub.answer("chat-1", "srq-2", {"answers": {}})
         deadline = time.time() + 2
         while time.time() < deadline and len(fake.replies) < 2:
             time.sleep(0.01)
         by_id = {reply["id"]: reply for reply in fake.replies}
         self.assertEqual(by_id["srq-1"]["result"], {"choice": "once", "all": False})
-        self.assertEqual(by_id["srq-2"]["error"]["code"], -32601)
+        self.assertEqual(by_id["srq-2"]["result"], {"answers": {}})
         with self.assertRaises(hermes_live.HermesLiveError):
             hub.respond("chat-1", "srq-1", "once")
         with self.assertRaises(hermes_live.HermesLiveError):
             hub.respond("chat-1", "srq-9", "maybe")
+
+    def test_credentials_are_answered_without_retaining_values_in_events(self):
+        fake = FakeHermes()
+        hub = self.hub(fake)
+        live = hub.chat("chat-1")
+        for index, method in enumerate(("sudo", "secret", "vault.unlock_prompt", "vault.code", "display.install.sudo")):
+            request_id = f"credential-{index}"
+            live._handle_server_request({"id": request_id, "method": method, "params": {"session_id": "rt-1"}})
+            hub.answer("chat-1", request_id, {"value": "test-private-value"})
+            self.assertNotIn(request_id, live._open_requests)
+        deadline = time.time() + 2
+        while len(fake.replies) < 5 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(fake.replies), 5)
+        self.assertNotIn("test-private-value", json.dumps(live.events_after(0, 0)))
+        with self.assertRaisesRegex(hermes_live.HermesLiveError, "no longer pending"):
+            hub.answer("chat-1", "credential-0", {"value": "late"})
+
+    def test_answers_are_validated_against_the_pending_method_and_chat(self):
+        fake = FakeHermes()
+        hub = self.hub(fake)
+        live = hub.chat("chat-1")
+        live._handle_server_request({"id": "q1", "method": "clarify", "params": {
+            "questions": [{"qid": "target", "question": "Which target?"}],
+        }})
+        with self.assertRaises(hermes_live.HermesLiveError):
+            hub.answer("chat-1", "q1", {"answers": {"other": "wrong field"}})
+        with self.assertRaises(hermes_live.HermesLiveError):
+            hub.answer("chat-2", "q1", {"answers": {"target": "other chat"}})
+        self.assertIn("q1", live._open_requests)
+        hub.answer("chat-1", "q1", {"answers": {"target": "correct"}})
+        live._handle_server_request({"id": "s1", "method": "setup_choose", "params": {
+            "options": [{"id": "one"}, {"id": "two"}],
+        }})
+        with self.assertRaises(hermes_live.HermesLiveError):
+            hub.answer("chat-1", "s1", {"picked": ["one", "two"]})
+        hub.answer("chat-1", "s1", {"picked": "one"})
+
+    def test_unsupported_desktop_requests_report_an_explicit_capability_gap(self):
+        fake = FakeHermes()
+        live = self.hub(fake).chat("chat-1")
+        live._handle_server_request({"id": "desktop-1", "method": "window.read", "params": {}})
+        result = live.events_after(0, 0)
+        self.assertEqual(result["events"][0]["type"], "client.unsupported")
+        self.assertIn("window.read", result["events"][0]["payload"]["message"])
+
+    def test_resume_restores_requests_and_rejects_foreign_session_prompts(self):
+        requests = [
+            {"id": "q1", "method": "clarify", "params": {"session_id": "rt-1", "questions": [{"qid": "target"}]}},
+            {"id": "other", "method": "secret", "params": {"session_id": "rt-other", "env_var": "FOREIGN_KEY"}},
+        ]
+        fake = FakeHermes({
+            "client.capabilities": lambda p: {"declines_not_shown": True},
+            "session.resume": lambda p: {"session_id": "rt-1", "open_requests": requests},
+        })
+        hub = self.hub(fake)
+        live = hub.chat("chat-1")
+        live._handle_server_request(requests[0])
+        events = live.events_after(0, 0)["events"]
+        self.assertEqual([event["payload"]["id"] for event in events], ["q1"])
+        self.assertEqual(fake.replies[0]["error"]["code"], 4404)
+        hub.answer("chat-1", "q1", {"answers": {"target": "one"}})
+
+    def test_requests_arriving_before_resume_response_are_bound_to_the_resumed_session(self):
+        fake = FakeHermes()
+        def resume(params):
+            fake.inbox.put({"id": "early", "method": "secret", "params": {"session_id": "rt-1"}})
+            fake.inbox.put({"id": "foreign", "method": "secret", "params": {"session_id": "rt-other"}})
+            return {"session_id": "rt-1"}
+        fake.handlers["session.resume"] = resume
+        live = self.hub(fake).chat("chat-1")
+        self.assertEqual([event["payload"]["id"] for event in live.events_after(0, 0)["events"]], ["early"])
+        self.assertEqual(list(live._open_requests), ["early"])
+
+    def test_pending_requests_survive_event_buffer_truncation_and_cancel_replies_are_rejected(self):
+        fake = FakeHermes()
+        live = self.hub(fake).chat("chat-1")
+        live._handle_server_request({"id": "pending", "method": "secret", "params": {}})
+        with unittest.mock.patch("hermes_live._MAX_EVENTS", 2):
+            for index in range(3):
+                live._append("status.update", {"text": str(index)})
+        restored = live.events_after(0, 0)
+        self.assertTrue(restored["truncated"])
+        self.assertEqual(restored["events"][-1]["payload"]["id"], "pending")
+        live._handle_frame({"method": "event", "params": {"type": "request.cancel", "payload": {"id": "pending"}}})
+        with self.assertRaisesRegex(hermes_live.HermesLiveError, "no longer pending"):
+            live.respond("pending", {"value": "too late"})
+
+    def test_first_native_selection_does_not_ignore_a_different_requested_model(self):
+        fake = FakeHermes({"config.set": lambda p: {"value": p["value"]}})
+        self.hub(fake, model_selection=lambda: "different-model --provider copilot --session").prompt("chat-1", "Hello")
+        self.assertIn("config.set", fake.methods())
+
+    def test_slash_command_migrates_existing_chat_history_before_opening_a_session(self):
+        def missing(params):
+            raise hermes_live.HermesLiveError("session not found", 4007)
+        fake = FakeHermes({"session.resume": missing, "session.create": lambda p: {
+            "session_id": "rt-1", "stored_session_id": "saved-1",
+        }})
+        history = [{"role": "user", "content": "Earlier question"}]
+        self.hub(fake).command("chat-1", "/tools", history)
+        created = next(frame for frame in fake.requests if frame["method"] == "session.create")
+        self.assertEqual(created["params"]["messages"], history)
+
+    def test_new_chat_migrates_history_without_creating_a_session_during_event_polling(self):
+        def missing(params):
+            raise hermes_live.HermesLiveError("session not found", 4007)
+        fake = FakeHermes({
+            "session.resume": missing,
+            "session.create": lambda p: {"session_id": "rt-1", "stored_session_id": "saved-1"},
+        })
+        hub = self.hub(fake)
+        self.assertEqual(hub.events("chat-1", 0, 0)["events"], [])
+        self.assertEqual(fake.requests, [])
+        history = [{"role": "user", "content": "Earlier question"}, {"role": "assistant", "content": "Earlier reply"}]
+        hub.prompt("chat-1", "Continue", messages=history)
+        created = next(frame for frame in fake.requests if frame["method"] == "session.create")
+        self.assertEqual(created["params"]["messages"], history)
+        self.assertEqual(fake.methods().count("prompt.submit"), 1)
+
+    def test_model_selection_is_session_scoped_and_persists_without_resetting_manual_switches(self):
+        selected = ["workbench-model-a"]
+        fake = FakeHermes({"config.set": lambda p: {"key": "model", "value": p["value"]}})
+        hub = self.hub(fake, model_selection=lambda: selected[0])
+        hub.prompt("chat-1", "First")
+        hub._chats["chat-1"].running = False
+        hub.prompt("chat-1", "Second")
+        calls = [frame for frame in fake.requests if frame["method"] == "config.set"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["params"]["scope"], "session")
+        hub.reset_sessions()
+        replacement = FakeHermes({"config.set": lambda p: {"value": p["value"]}})
+        self.fakes.append(replacement)
+        hub._connect = lambda url: replacement
+        hub.prompt("chat-1", "After reconnect")
+        self.assertNotIn("config.set", replacement.methods())
+        hub._chats["chat-1"].running = False
+        selected[0] = "workbench-model-b"
+        hub.prompt("chat-1", "New selected model")
+        self.assertIn("config.set", replacement.methods())
+
+    def test_model_switch_confirmation_is_not_treated_as_success(self):
+        fake = FakeHermes({"config.set": lambda p: {"confirm_required": True, "confirm_message": "Confirm expensive model"}})
+        hub = self.hub(fake, model_selection=lambda: "workbench-new")
+        with self.assertRaisesRegex(hermes_live.HermesLiveError, "Confirm expensive model"):
+            hub.prompt("chat-1", "Do not silently use the old model")
+        self.assertNotIn("prompt.submit", fake.methods())
 
     def test_idle_chats_are_evicted_and_closed(self):
         fake = FakeHermes()

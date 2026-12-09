@@ -71,6 +71,18 @@ export function updateAgentProvider(patch: Partial<AgentProviderConfig>) {
   setAgentProvider({ ...config, ...patch });
 }
 
+export async function saveAgentProviderNow() {
+  window.clearTimeout(secretTimer);
+  const current = config;
+  const saved = await saveServerSettingsNow({ provider: scrubProviderConfig(current),
+    ...(current.kind === "api" && current.apiKey && current.baseUrl.replace(/\/+$/, "") !== "/hermes-gw"
+      ? { provider_key: { endpoint: current.baseUrl, value: current.apiKey } } : {}),
+  });
+  if (config === current && current.apiKey) {
+    commit({ ...config, apiKey: "", apiKeySet: Boolean(saved.apiKeySet) }, false);
+  }
+}
+
 export async function switchAgentProvider(next: AgentProviderConfig): Promise<boolean> {
   window.clearTimeout(secretTimer);
   const previous = config;
