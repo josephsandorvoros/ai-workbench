@@ -346,6 +346,8 @@ When a worker pauses, open its log and use **Reply to worker**, **Escape**, or *
 
 An idle/done Herdr status is not job completion. A worker must write a matching per-attempt completion record with a summary and verification notes. Worker sessions remain available after completion and are closed when the job is archived/deleted. Token and spend budgets are not supported for Herdr yet: usage is shown as unavailable rather than fabricated zero values. Preserve explicit verification/review before accepting output.
 
+Archiving/deleting a finished job also succeeds if its Herdr workspace is already gone (`not_found` or `workspace_not_found`), including when it disappears during cleanup. Existing workspaces must still match the worker's saved identity; permission and service errors block cleanup and remain visible.
+
 Local validation covered real Hermes planning/collation, real OpenCode workers, in-session replies without another attempt, dependency artifact handoff, scoped stop with retained logs, API-restart recovery, and the embedded CLI TUI at desktop widths. Container-image execution and final binary/dependency licensing review were not validated by those local checks. Complete the image and deployment gates separately before relying on the pilot in production.
 
 1. **Review.** Hermes reviews the request and asks questions only when it is genuinely unclear. You can attach up to five files (10 MB each, 20 MB total); copies are stored in `/workspace/jobs/<job-id>/inputs/`. Hermes sees text excerpts, and worker instructions can refer to `../inputs/<filename>`.

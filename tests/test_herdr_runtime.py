@@ -14,11 +14,14 @@ class HerdrRuntimeTests(unittest.TestCase):
         self.calls = []
         self.agent = {"status": "idle", "completion_seq": None}
         self.worker_name = ""
+        self.workspace_error = None
         self.runtime = HerdrRuntime(self.temporary.name, runner=self.run_command)
 
     def run_command(self, args, **kwargs):
         self.calls.append((args, kwargs))
         command = args[3:]
+        if self.workspace_error and command[:2] == ["workspace", self.workspace_error[0]]:
+            return subprocess.CompletedProcess(args, 1, "", json.dumps({"error": {"code": self.workspace_error[1]}}))
         if command[:2] == ["workspace", "create"]:
             self.workspace_label = command[command.index("--label") + 1]
             result = {"root_pane": {"pane_id": "w1:p1"}, "workspace": {"workspace_id": "w1"}}
@@ -110,3 +113,31 @@ class HerdrRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not owned"):
             self.runtime.remove(reference)
         self.assertNotIn(["workspace", "close", "w1"], [args[3:] for args, _ in self.calls])
+
+    def test_cleanup_accepts_an_already_missing_workspace_and_persists_closure(self):
+        for operation in ("get", "close"):
+            for code in ("not_found", "workspace_not_found"):
+                with self.subTest(operation=operation, code=code):
+                    self.workspace_error = None
+                    reference = self.launch()
+                    self.workspace_error = (operation, code)
+                    self.runtime.remove(reference)
+                    restarted = HerdrRuntime(self.temporary.name, runner=self.run_command)
+                    self.assertTrue(restarted._record(reference)["closed"])
+                    count = len(self.calls)
+                    restarted.remove(reference)
+                    self.assertEqual(len(self.calls), count)
+                    if operation == "get":
+                        self.assertEqual(self.calls[-1][0][3:5], ["workspace", "get"])
+
+    def test_cleanup_keeps_other_workspace_failures_visible_and_retryable(self):
+        for operation in ("get", "close"):
+            for code in ("permission_denied", "unavailable"):
+                with self.subTest(operation=operation, code=code):
+                    self.workspace_error = None
+                    reference = self.launch()
+                    self.workspace_error = (operation, code)
+                    with self.assertRaises(HerdrError) as error:
+                        self.runtime.remove(reference)
+                    self.assertEqual(error.exception.code, code)
+                    self.assertFalse(self.runtime._record(reference)["closed"])

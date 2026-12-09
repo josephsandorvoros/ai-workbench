@@ -203,14 +203,11 @@ class HerdrRuntime:
         if not record["closed"]:
             try:
                 workspace = self._call("workspace", "get", record["workspace_id"])["workspace"]
+                if workspace.get("label") != record["name"] or workspace.get("workspace_id") != record["workspace_id"]:
+                    raise ValueError("Refusing to close a workspace not owned by this worker")
+                self._call("workspace", "close", record["workspace_id"])
             except HerdrError as exc:
-                if exc.code != "not_found":
+                if exc.code not in {"not_found", "workspace_not_found"}:
                     raise
-                record["closed"] = True
-                self._save(record)
-                return
-            if workspace.get("label") != record["name"] or workspace.get("workspace_id") != record["workspace_id"]:
-                raise ValueError("Refusing to close a workspace not owned by this worker")
-            self._call("workspace", "close", record["workspace_id"])
             record["closed"] = True
             self._save(record)

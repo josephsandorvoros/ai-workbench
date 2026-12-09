@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import jobs_engine
+from herdr_runtime import HerdrRuntime
 from jobs_engine import JobEngine, extract_json, parse_opencode_events, parse_opencode_usage
 
 
@@ -759,6 +760,29 @@ class JobEngineTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             engine.delete(job_id)  # already gone
+
+    def test_finished_herdr_jobs_can_be_archived_or_deleted_after_workspace_disappears(self):
+        engine = self.engine([])
+        for action in ("archive", "delete"):
+            with self.subTest(action=action):
+                job = engine.create("Missing worker workspace", "Finished work")
+                engine.stop(job["id"])
+                reference = "a" * 32
+                engine.herdr = HerdrRuntime(Path(self.tmp.name) / "herdr", runner=lambda args, **kwargs:
+                    subprocess.CompletedProcess(args, 1, "", json.dumps({"error": {"code": "workspace_not_found"}})))
+                engine.herdr._save({"run_id": reference, "workspace_id": "w1", "name": "worker", "closed": False})
+                with engine._db() as db:
+                    db.execute("UPDATE jobs SET execution_runtime='herdr' WHERE id=?", (job["id"],))
+                    db.execute("INSERT INTO worker_attempts (job_id, idx, attempt, title, status, container) "
+                               "VALUES (?, 0, 1, 'Worker', 'done', ?)", (job["id"], reference))
+                getattr(engine, action)(job["id"])
+                self.assertTrue(engine.herdr._record(reference)["closed"])
+                if action == "archive":
+                    self.assertTrue(engine.get_job(job["id"])["archived"])
+                    self.assertNotIn(job["id"], [row["id"] for row in engine.list_jobs()])
+                else:
+                    self.assertIsNone(engine.get_job(job["id"]))
+                    self.assertFalse(engine.job_dir(job["id"]).exists())
 
     def test_unclear_request_asks_questions_then_replans(self):
         engine = self.engine([plan_reply(clear=False, questions=["Which language?"]), plan_reply(1)])
