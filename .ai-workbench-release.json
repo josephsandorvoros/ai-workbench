@@ -1,6 +1,6 @@
 {
   "kind": "ai-workbench-public-snapshot",
-  "releaseTag": "v0.2.11",
+  "releaseTag": "v0.2.12",
   "schema": 1,
-  "sourceCommit": "24b42264fa8fa62f0e08a771e80d5795bdc46fb2"
+  "sourceCommit": "8a0b65d524dac79d415e54c1c879074e93e38fc5"
 }

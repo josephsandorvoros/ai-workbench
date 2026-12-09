@@ -11,6 +11,26 @@ from hermes_runtime import RuntimeManager
 
 
 class HermesPatchTests(unittest.TestCase):
+    def test_runtime_patches_include_idempotent_current_turn_wire_contract(self):
+        source = textwrap.dedent('''\
+            class SessionCorrectionParams(SessionParams):
+                text: str
+
+
+            class SessionCorrectionResult(Result):
+                status: CorrectionStatus
+                text: str
+        ''')
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "tui_gateway/contracts/sessions.py"
+            target.parent.mkdir(parents=True)
+            target.write_text(source)
+            hermes_patches.apply_runtime_patches(directory)
+            hermes_patches.apply_runtime_patches(directory)
+            self.assertEqual(target.read_text(), source.replace(
+                "    text: str\n", "    text: str\n    current_turn_only: bool = False\n", 1,
+            ))
+
     def test_current_turn_redirect_cannot_queue_guidance_for_a_later_turn(self):
         source = textwrap.dedent('''\
             def outer():

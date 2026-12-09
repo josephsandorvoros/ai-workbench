@@ -146,7 +146,7 @@ the active config.
 Workbench also carries checked Hermes patches: PM environment help now states
 that exactly one repeatable mode (`--extra` or `--requirement`) is required, and
 the p5 viewer stacks controls above a correctly sized canvas on mobile. The live
-chat redirect accepts `current_turn_only` to reject initialization, compression,
+chat redirect declares `current_turn_only` in both its RPC schema and handler to reject initialization, compression,
 and idle-session queue fallbacks, keeping forced guidance out of later turns. CLI
 argument behavior is unchanged. Patches apply to the image at build time, the
 selected persistent runtime and installed p5 template at startup, and new/selected
@@ -159,6 +159,27 @@ Absent components (for example PM in an older base image, or an uninstalled p5
 skill) are reported and not created. These patches match Hermes v0.23.6 and the
 current base-image viewer; an upstream layout change may require refreshing the
 patches before a future image/runtime update can complete.
+
+For a source-checkout installation using a separate local Hermes service, apply
+the two chat patches to that service's actual runtime, then restart it (not just
+the dashboard). For the default local installation:
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+from hermes_patches import apply_patch
+runtime = Path.home() / ".hermes/hermes-agent"
+apply_patch(runtime, "tui_gateway/methods_session_interrupt.py", "current-turn-controls.patch")
+apply_patch(runtime, "tui_gateway/contracts/sessions.py", "current-turn-contract.patch")
+PY
+systemctl --user restart hermes-serve.service
+```
+
+Restarting the live service disconnects active chats; wait for running turns to
+finish first. An error rejecting `current_turn_only` as an extra field means the
+running service lacks the Workbench RPC schema patch, not necessarily that the
+Hermes release is outdated. An upstream `hermes update` may replace local patches;
+reapply both after updating.
 
 ## Optional voice chat
 

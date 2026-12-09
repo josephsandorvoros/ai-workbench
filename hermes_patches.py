@@ -47,6 +47,7 @@ def apply_runtime_patches(runtime):
     runtime = Path(runtime)
     apply_patch(runtime, "pm/cli.py", "pm-help.patch")
     apply_patch(runtime, "tui_gateway/methods_session_interrupt.py", "current-turn-controls.patch")
+    apply_patch(runtime, "tui_gateway/contracts/sessions.py", "current-turn-contract.patch")
     apply_patch(runtime / "skills", "creative/p5js/templates/viewer.html", "p5-viewer.patch")
 
 

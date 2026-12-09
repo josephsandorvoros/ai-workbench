@@ -1,0 +1,9 @@
+--- a/tui_gateway/contracts/sessions.py
++++ b/tui_gateway/contracts/sessions.py
+@@ -629,5 +629,6 @@
+ class SessionCorrectionParams(SessionParams):
+     text: str
++    current_turn_only: bool = False
+ 
+ 
+ class SessionCorrectionResult(Result):
