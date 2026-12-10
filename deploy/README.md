@@ -70,6 +70,25 @@ sudo docker compose --project-directory /opt/spatial-workbench --env-file /opt/s
 
 ## Document tools and config backups
 
+The agent build applies Debian security updates for glibc and system OpenSSL,
+and replaces the existing Node executable with Node 26.15.0. Build-time checks
+require glibc `2.41-12+deb13u6` and OpenSSL `3.5.10-1~deb13u1` or newer.
+Hermes' bundled Python and its bundled OpenSSL are left unchanged.
+
+To apply only these updates to an existing agent release without changing the
+Workbench application or Hermes runtime, build the `security-updates` target:
+
+```bash
+docker build --target security-updates \
+  --build-arg HERMES_IMAGE=<existing-agent-image> \
+  -f deploy/agent/Dockerfile -t spatial-workbench-agent:security-update .
+```
+
+Publish the patched image to your registry and update the agent service's image
+reference in the deployment manager before recreating it. Preserve all existing
+volumes and settings. Updating Hermes from the UI does not apply these image
+updates.
+
 The agent image installs Debian's LibreOffice Writer/Calc/Impress, Poppler utilities,
 and Liberation/DejaVu fonts at build time. Runtime shells remain non-root; neither
 sudo nor runtime apt installation is needed. Native package versions follow the

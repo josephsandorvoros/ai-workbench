@@ -1,7 +1,25 @@
 # AI Workbench agent image: upstream Hermes Agent + OpenCode + companion API.
 # Build context: repository root (homelab-ai-dashboard/).
 ARG HERMES_IMAGE=nousresearch/hermes-agent:latest
-FROM ${HERMES_IMAGE}
+FROM ${HERMES_IMAGE} AS security-updates
+
+USER root
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade --no-install-recommends \
+        libc6 libc-bin openssl libssl3t64 \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge '2.41-12+deb13u6' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' openssl)" ge '3.5.10-1~deb13u1' \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node:26.15.0-trixie-slim /usr/local/bin/node /tmp/workbench-node
+COPY --from=node:26.15.0-trixie-slim /usr/local/LICENSE /usr/share/licenses/ai-workbench/NODE-LICENSE
+# Replace the resolved binary so Hermes' existing Node paths cannot select the old executable.
+RUN install -m 0755 /tmp/workbench-node "$(readlink -f "$(command -v node)")" \
+    && rm /tmp/workbench-node \
+    && test "$(node --version)" = 'v26.15.0' \
+    && npm --version
+
+FROM security-updates AS agent
 
 ARG OPENCODE_VERSION=latest
 ARG TARGETARCH
