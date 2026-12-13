@@ -2,6 +2,12 @@
 
 *Your models. Your rules.*
 
+**Start here:** choose **Set up Workbench** in a new desktop chat or **System → Settings** for the setup checklist, configuration shortcuts and deployment checks. **Operations** combines activity history with reported worker usage and costs. It covers attempts from the 12 most recently updated jobs, not an account-wide bill. Herdr and chat costs are unavailable. Older records may contain zeros where workers did not report usage.
+
+**Commands** (Ctrl/Cmd+K) searches workspaces and remembers pins and recent destinations in this browser. Back, Forward and reload follow workspace changes. In **Related work**, **Recent** lists the 20 most recently updated Canvas items across chats and **Pinned** shows your browser's bookmarked items. Phones (760px and below) retain Help and chat; wider tablets can open workspaces. Expand **Voice settings** to change the speech engine and spoken replies.
+
+Open a project file or project-linked document to set **Project instructions** above the composer. These are browser-local, scoped to the displayed folder, and included with the visible project context in new chat prompts. For files, the folder is the first directory or `projects/<name>`. They do not configure Jobs. Do not store secrets here.
+
 A browser-based AI workbench: Hermes agent chat with native providers or OpenAI-compatible inference, project files with Monaco and managed live app previews, a markdown wiki with `[[wikilinks]]`, an Excalidraw spatial board, HTML artifacts, diagrams, spreadsheets and slide decks, a job board where Hermes plans work and isolated OpenCode workers execute it, and host resource monitoring.
 
 Every chat uses one shared Hermes service and its configured tools, MCP servers, skills, memory, and approvals, regardless of the inference model. API selections use isolated session-scoped model aliases; changing chat inference does not replace the tool runner or change Hermes's global model. Legacy OpenCode chat selections require choosing a Hermes inference connection; OpenCode remains available for Jobs. Clarifications, setup choices, approvals, and credential requests appear as native request panels. Credential replies are not added to chat history. Tools deferred behind Hermes's `tool_search`/`tool_describe`/`tool_call` remain discoverable rather than being eagerly listed to every model.
@@ -26,7 +32,9 @@ HTML runs scripts and forms in a sandboxed frame without same-origin access to t
 
 Use **New → Visual diagram** for a draggable Excalidraw drawing, or **New → Mermaid diagram** for editable Mermaid source and a rendered preview. Both are separate, chat-linked Canvas items in the managed document library; they do not modify the shared Spatial Board. Save changes explicitly, reopen items from **Related work**, and download visual diagrams as `.excalidraw` or Mermaid source as `.mmd`. The formats are separate and do not automatically convert between each other. Hermes uses the configured Workbench MCP server for Canvas tools; individual diagram-tool execution still requires end-to-end verification.
 
-Use **New → Spreadsheet** or **New → Slide deck** to create editable Canvas items, or import an `.xlsx` workbook or `.pptx` presentation. Click text on a slide to edit it; use its handles to move or resize the text box, or focus a handle and use arrow keys (Shift for larger steps). Export creates `.xlsx` and `.pptx` files. Spreadsheet formulas are retained with cached results but are not calculated in Canvas; exported workbooks request recalculation when opened in Excel. Imports are limited to 10 MB compressed and 20 MB expanded. XLSX import preserves basic values and formulas, not formatting, charts, macros, or other advanced workbook features. PPTX import preserves editable text and approximate positions; images, charts, themes/layout fidelity, transitions, and animations are not preserved.
+Use **New → Questions and forms** to edit and answer text, yes/no or choice questions. Save stores one response set as versioned Markdown; export downloads JSON. This is not a public survey.
+
+Use **New → Spreadsheet** or **New → Slide deck** to create editable Canvas items, or import an `.xlsx` workbook or `.pptx` presentation. Click text on a slide to edit it; use its handles to move or resize the text box, or focus a handle and use arrow keys (Shift for larger steps). Export creates `.xlsx` and `.pptx` files. Canvas calculates numeric arithmetic and SUM, AVERAGE, MIN, MAX and COUNT over one same-sheet range. Other formulas retain imported results until an edit; Excel recalculates on open. Imports are limited to 10 MB compressed and 20 MB expanded. XLSX import does not preserve formatting, charts or macros. PPTX import preserves editable text, approximate positions, basic colors, italics and line breaks, not mixed-run formatting, images, charts, themes, transitions or animations.
 
 Browser tabs and bookmarks use the violet chat-and-canvas icon. On iPhone, use Safari's **Share → Add to Home Screen** for the matching home-screen icon. Icon assets ship in `spatial-workbench/public/` and are copied into production builds.
 
@@ -138,6 +146,8 @@ Open **Terminal -> Versions** and use **Check now**. Hermes Agent and OpenCode h
 cd spatial-workbench
 OPENUI_TELEMETRY_DISABLED=1 npm install
 npm test && npm run build
+npx playwright install chromium   # once, if Chromium is not already installed
+npm run test:browser              # built frontend with local fixtures, no live providers
 npm run dev                        # http://localhost:1420
 
 # in another shell

@@ -6,7 +6,15 @@ Every connection uses the same Hermes service, configured tools, MCP servers, sk
 
 Chat can add charts, dashboards, tables, and forms when useful. Responses still include normal text; not every model will produce a visual. Form submissions add the values to the composer so you can review them before sending; they do not execute actions or tools. Avoid entering passwords or secrets into generated forms. Form entries are not restored after reloading the chat. If a visual cannot be parsed, its source is shown instead. Copying a reply copies that source, and spoken replies omit visual blocks. Visuals stay in the chat and do not create Canvas items. External images, link actions, and direct OpenUI tool queries are not enabled.
 
+## Keep questions and answers in Canvas
+
+On desktop, choose **Canvas → + New → Questions and forms**. Pick a chat draft or project if prompted. Use **Edit questions** to add prompts with text, yes/no or single-choice answers. Enter choices one per line. Switch to **Answer** to fill in the form.
+
+**Save** stores one set of answers with the questions in a Markdown document. Reopen it from **Related work**, use **History** to restore earlier revisions, or **Export JSON** to download the current questions and answers, including unsaved edits. This does not publish a survey or submit answers to chat. The open document can be included in model context, so avoid secrets.
+
 ## Add context
+
+When a project file or linked document is visible, **Project instructions** lets you save guidance for its displayed folder in this browser. Files use the first folder or `projects/<name>`. The selected model receives that guidance with the visible context. Save a blank value to clear it. Never include secrets.
 
 Use the context control or type `@` to choose supported context sources. Attach relevant files or images when the chosen connection supports them. Review attached context before sending: it may be transmitted to your model provider.
 
@@ -45,7 +53,7 @@ The context meter uses native Hermes occupancy when reported, with a labeled est
 
 On phones the Workbench shows only chat. Use **New chat**, **Load chat**, the model picker, attachments, and the composer without the desktop tool rail or canvas. Open a desktop-sized screen for projects, Source Control, monitoring, and administration.
 
-The **Speech** selector defaults to **Browser** on mobile and **Speech service** on desktop:
+Open **Voice settings** beside Talk. The **Speech** selector defaults to **Browser** on mobile and **Speech service** on desktop:
 
 - **Browser dictation:** tap **Talk** to start live transcription. Words appear in the composer as you speak; the composer is read-only while listening so interim results cannot overwrite your edits. Tap **Stop**, review the text, then **Send**. There is no Workbench duration cap. Browsers can stop at pauses or impose their own session limits; tap Talk to continue. Unsupported browsers show an explanation instead of silently uploading audio. Use the keyboard microphone or explicitly choose Speech service.
 - **Browser spoken replies:** select a browser/system voice. **Speak replies** remains opt-in; individual replies also have a **Speak reply** action and a stop control. Long replies are spoken in short chunks. Browser autoplay rules can require another tap.

@@ -41,6 +41,7 @@ import { Markdown } from "./Markdown";
 
 export interface AgentWorkbenchProps {
   status?: string;
+  settingsRequest?: number;
 }
 
 type ContextTab = "skills" | "memory" | "tools" | "browser-tools";
@@ -50,12 +51,15 @@ function baseName(path: string): string {
   return idx >= 0 ? path.slice(idx + 1) : path;
 }
 
-export function AgentWorkbench({ status = "available" }: AgentWorkbenchProps) {
+export function AgentWorkbench({ status = "available", settingsRequest }: AgentWorkbenchProps) {
   // Provider settings (shared live with the Agent chat panel).
   const providerConfig = useAgentProvider();
   const connection = chatConnection(providerConfig);
   const gatewaySelected = connection === "gateway";
   const [showSettings, setShowSettings] = useState(false);
+  useEffect(() => {
+    if (settingsRequest) setShowSettings(true);
+  }, [settingsRequest]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);

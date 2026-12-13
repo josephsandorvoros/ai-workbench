@@ -32,6 +32,8 @@ export interface CanvasDocument {
   created_by_ai?: boolean;
 }
 
+export type CanvasDocumentSummary = Omit<CanvasDocument, "content" | "versions">;
+
 export interface CanvasDocumentVersion {
   id: string;
   revision: number;
@@ -411,6 +413,10 @@ export const compatClient = {
   apiBaseUrl: apiBaseUrl || "same-origin /api",
   getConfig: () => getJson<AppConfig>("/api/config"),
   listCanvasDocuments: () => getJson<{ ok: boolean; documents: CanvasDocument[] }>("/api/workbench/documents"),
+  listCanvasSummaries: (chat_id: string) =>
+    getJson<{ ok: boolean; documents: CanvasDocumentSummary[] }>(withQuery("/api/workbench/documents/sync", { chat_id })),
+  getCanvasDocument: (chat_id: string, id: string) =>
+    getJson<{ ok: boolean; documents: CanvasDocument[] }>(withQuery("/api/workbench/documents/sync", { chat_id, id })),
   saveCanvasDocument: (document: Omit<CanvasDocument, "id" | "revision" | "updated_at" | "versions"> & { id?: string; revision?: number; source?: "restore" }) =>
     postJson<{ ok: boolean; document: CanvasDocument }>("/api/workbench/documents", document),
   editCanvasDocument: (id: string, revision: number, content: string) =>

@@ -172,6 +172,8 @@ selected persistent runtime and installed p5 template at startup, and new/select
 runtimes during updates or rollback. Redeploying with the same data volume therefore
 does not leave the old template or CLI behind.
 
+The chat contract patch supports both the original `text`-only layout and
+the newer optional `voice_aside` field, preserving voice guidance.
 An already-patched file is accepted; unrelated content is preserved. A conflicting
 file or symlink stops with an explicit error rather than overwriting customization.
 Absent components (for example PM in an older base image, or an uninstalled p5
@@ -412,6 +414,38 @@ Worker profiles use `GET/POST /api/worker-profiles` and `POST /api/worker-profil
 The Spatial Board scene is stored in the agent data volume and mirrored to each browser. The UI keeps a local browser copy as a fallback, while the companion API exposes `GET/POST /api/board` for reading and replacing a scene and `POST /api/board/command` for semantic `add_node`, `add_arrow`, and `clear` operations. The board refreshes from the shared scene while open, so API-side edits appear without a page reload.
 
 Agents that can reach the companion API can control the board by reading `/api/board` and posting a command. Browser-local visual tools use the same endpoint and retain their same-browser fallback when the API is unavailable. The gateway agent itself must be configured with HTTP tools that can call these routes; the endpoint alone does not register tools in Hermes.
+
+## Offline Workbench data backup and recovery
+
+From the repository root, use Python 3.9+ and a **stopped, local** copy of
+`$HERMES_HOME/spatial-workbench` (the directory inside `/opt/data` on the
+appliance). Stop all writers before copying or taking a snapshot. Use private,
+trusted local paths with existing parents, outside the source and web roots.
+The CLI does not connect to Docker, the network, or a running service.
+
+```sh
+snapshot=$(python3 deploy/workbench_backup.py create ./offline/spatial-workbench ./snapshots)
+python3 deploy/workbench_backup.py list ./snapshots
+python3 deploy/workbench_backup.py verify "$snapshot"
+python3 deploy/workbench_backup.py restore "$snapshot" ./recovered-workbench
+```
+
+Each UTC-named snapshot contains only the available `documents.json` (Canvas
+library), `project-files.json` (links only), `board.json` (scene) and `state.json`
+(chat and artifact metadata), plus a SHA-256 manifest. At least one store must
+exist. Linked files are rejected. Listing is not verification: verify checks
+the inventory, JSON container types and hashes, not schema compatibility or
+authenticity. Restore repeats these checks and writes only the data files to a
+**new directory**; even an empty existing directory is refused. Inspect the
+result, ownership, paths and version compatibility before any manual migration.
+An interrupted operation can leave a partial directory; retry with a new path.
+
+This is **not an appliance backup**. No settings, key files, environment,
+configuration, databases, runtime, browser state, workspace projects, wiki or
+artifact files are collected. Back those up separately under your approved
+procedure. Links may be broken without matching workspace data. Snapshots are
+unencrypted and do not redact private text or secrets pasted into content.
+Keep them private, protect an independent copy and rehearse recovery offline.
 
 ## Terminal and updates
 

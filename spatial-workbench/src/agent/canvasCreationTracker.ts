@@ -1,17 +1,21 @@
-import type { CanvasDocument } from "../api/compatClient";
+import type { CanvasDocumentSummary } from "../api/compatClient";
 
 export class CanvasCreationTracker {
   private readonly seen = new Set<string>();
   private initialized = false;
 
-  remember(id: string) {
+  remember(id: string): boolean {
+    if (this.seen.has(id)) return false;
     this.seen.add(id);
+    return true;
   }
 
-  update(documents: CanvasDocument[], chatId: string): CanvasDocument | undefined {
-    const items = documents.filter((item) => item.chat_id === chatId);
-    const created = this.initialized ? items.find((item) => item.created_by_ai && !this.seen.has(item.id)) : undefined;
-    for (const item of items) this.seen.add(item.id);
+  update(documents: CanvasDocumentSummary[], chatId: string): CanvasDocumentSummary[] {
+    const created: CanvasDocumentSummary[] = [];
+    for (const item of documents) {
+      if (item.chat_id !== chatId || !this.remember(item.id)) continue;
+      if (this.initialized && item.created_by_ai) created.push(item);
+    }
     this.initialized = true;
     return created;
   }

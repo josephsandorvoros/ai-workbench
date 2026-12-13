@@ -1016,6 +1016,11 @@ class JobEngineTests(unittest.TestCase):
         ]))
         self.assertEqual(usage, {"input_tokens": 120, "output_tokens": 50, "cost": 0.15})
 
+    def test_usage_distinguishes_missing_metrics_from_reported_zero(self):
+        self.assertEqual(parse_opencode_usage(""), {"input_tokens": None, "output_tokens": None, "cost": None})
+        raw = json.dumps({"type": "step_finish", "part": {"tokens": {"input": 12}, "cost": 0}})
+        self.assertEqual(parse_opencode_usage(raw), {"input_tokens": 12, "output_tokens": None, "cost": 0})
+
     def test_token_budget_prevents_queued_workers_after_usage_is_reported(self):
         self.settings.update(plan_gate=False, max_workers_total=1)
         engine = self.engine([plan_reply(2), "summary"])

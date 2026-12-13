@@ -4,10 +4,10 @@ import {
   columnName,
   importXlsx,
   parseSpreadsheetModel,
-  readCellInput,
   type OfficeCell,
   type SpreadsheetModel,
 } from "../office/officeCanvas";
+import { editCell } from "../office/calculation";
 
 const ROWS_PER_PAGE = 30;
 const COLUMNS_PER_PAGE = 16;
@@ -46,7 +46,7 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
   const [rowPage, setRowPage] = useState(0);
   const [columnPage, setColumnPage] = useState(0);
   const [selectedAddress, setSelectedAddress] = useState("A1");
-  const [formulaDraft, setFormulaDraft] = useState("");
+  const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
   const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
   const [status, setStatus] = useState("");
   const [importing, setImporting] = useState(false);
@@ -62,7 +62,7 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
   }, [content, parsed.model?.sheets.length]);
 
   useEffect(() => {
-    setFormulaDraft(selectedCellText(selectedCell));
+    setFormulaDraft(null);
   }, [selectedAddress, sheetIndex, selectedCell?.formula, selectedCell?.value, selectedCell?.result]);
 
   function updateModel(transform: (current: SpreadsheetModel) => SpreadsheetModel) {
@@ -72,23 +72,16 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
     setStatus("");
   }
 
-  function commitCell(address: string, value: string) {
+  function commitCell(address: string, value: string, grid = false) {
     if (!model || !sheet || disabled) return;
-    const nextCell = readCellInput(value);
-    updateModel((current) => {
-      return {
-        ...current,
-        sheets: current.sheets.map((item, index) => index === sheetIndex
-          ? { ...item, cells: { ...item.cells, [address]: nextCell } }
-          : item),
-      };
-    });
+    const updated = editCell(model, sheetIndex, address, value, grid);
+    if (updated !== model) updateModel(() => updated);
     setCellDrafts((current) => {
       const next = { ...current };
       delete next[address];
       return next;
     });
-    setFormulaDraft(selectedCellText(nextCell));
+    setFormulaDraft(null);
     onPendingChange(false);
   }
 
@@ -149,7 +142,9 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
     </div>
     <div className="spreadsheet-formula-bar">
       <strong aria-label="Selected cell">{selectedAddress}</strong>
-      <input aria-label="Cell value or formula" value={formulaDraft} disabled={disabled} onChange={(event) => { setFormulaDraft(event.target.value); onPendingChange(true); }} onBlur={() => commitCell(selectedAddress, formulaDraft)} onKeyDown={(event) => {
+      <input aria-label="Cell value or formula" value={formulaDraft ?? selectedCellText(selectedCell)} disabled={disabled} onChange={(event) => { setFormulaDraft(event.target.value); onPendingChange(true); }} onBlur={() => {
+        if (formulaDraft !== null) commitCell(selectedAddress, formulaDraft);
+      }} onKeyDown={(event) => {
         if (event.key === "Enter") {
           event.currentTarget.blur();
         }
@@ -159,7 +154,7 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
       <table className="spreadsheet-grid" aria-label={`${sheet.name} spreadsheet`}>
         <thead><tr><th aria-label="Row number"></th>{Array.from({ length: COLUMNS_PER_PAGE }, (_, offset) => <th key={offset}>{columnName(firstColumn + offset)}</th>)}</tr></thead>
         <tbody>
-          {Array.from({ length: ROWS_PER_PAGE }, (_, rowOffset) => {
+          {Array.from({ length: Math.min(ROWS_PER_PAGE, MAX_ROWS - firstRow) }, (_, rowOffset) => {
             const row = firstRow + rowOffset;
             return <tr key={row}>
               <th>{row + 1}</th>
@@ -167,7 +162,7 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
                 const address = cellAddress(row, firstColumn + columnOffset);
                 return <td key={address} className={selectedAddress === address ? "selected" : undefined}>
                   <input aria-label={`${address} cell`} value={cellDrafts[address] ?? cellText(sheet.cells[address])} disabled={disabled} onFocus={() => setSelectedAddress(address)} onChange={(event) => { setCellDrafts((current) => ({ ...current, [address]: event.target.value })); onPendingChange(true); }} onBlur={() => {
-                    if (Object.hasOwn(cellDrafts, address)) commitCell(address, cellDrafts[address]);
+                    if (Object.hasOwn(cellDrafts, address)) commitCell(address, cellDrafts[address], true);
                   }} onKeyDown={(event) => {
                     if (event.key === "Enter") event.currentTarget.blur();
                   }} />
@@ -190,6 +185,6 @@ export function SpreadsheetCanvas({ content, onChange, onPendingChange, disabled
         <button className="btn secondary" type="button" aria-label="Next columns" disabled={firstColumn + COLUMNS_PER_PAGE >= MAX_COLUMNS} onClick={() => setColumnPage((page) => page + 1)}>→</button>
       </div>
     </div>
-    <p className="office-formula-note">Formulas are retained but not recalculated in Canvas. Excel recalculates them when you open the exported workbook.</p>
+    <p className="office-formula-note">Canvas calculates numeric + − × ÷ and SUM, AVERAGE, MIN, MAX or COUNT over one same-sheet range. Other formulas keep imported results until an edit, then show the formula until Excel recalculates on open.</p>
   </div>;
 }

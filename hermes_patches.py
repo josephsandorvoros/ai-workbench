@@ -23,6 +23,11 @@ def apply_patch(root, relative_path, patch_name):
     if not target.exists():
         print(f"[workbench-patches] {target} not installed; no patch needed", flush=True)
         return
+    if patch_name == "current-turn-contract.patch":
+        source = target.read_text(encoding="utf-8")
+        correction = source.partition("class SessionCorrectionParams(SessionParams):\n")[2].split("\nclass ", 1)[0]
+        if "    voice_aside: VoiceAside | None = None" in correction.splitlines():
+            patch_name = "current-turn-contract-voice.patch"
     patch = PATCHES / patch_name
     environment = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
     command = ["git", "-C", str(root), "apply", "--whitespace=nowarn"]

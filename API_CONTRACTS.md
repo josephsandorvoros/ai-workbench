@@ -45,6 +45,7 @@ This document is the active contract reference for the AI Workbench companion AP
 | `/api/wiki/list` | GET | Wiki tree listing | Wiki workbench and future knowledge context |
 | `/api/workbench/state` | GET/POST | Shared HTML artifact and chat-session state on the Hermes host | AI Workbench Artifacts and Agent sessions |
 | `/api/workbench/documents` | GET/POST | List and save managed Canvas items with revision checks and history | Canvas library and editors |
+| `/api/workbench/documents/sync?chat_id=&id=` | GET | Required `chat_id`: list only that chat's metadata; optional `id`: fetch one matching full item | Chat Canvas creation notifications |
 | `/api/workbench/documents/create-office` | POST | Create a version-1 spreadsheet or slide-deck Canvas item | Canvas editor and `create_canvas_office` agent tool |
 | `/api/workbench/documents/edit` | POST | Revision-checked AI edit of a managed Canvas item | Canvas agent tools |
 | `/api/wiki/read` | GET | Wiki document read | Wiki editor and Hermes context tools |
@@ -89,6 +90,12 @@ Session lookup accepts both legacy Hermes missing-session code `4007` and Hermes
 When Hermes refuses `config.set model` with `use_session_mutation_model`, Workbench reads a fresh session revision/generation and uses the canonical `session.mutate` model operation. Configured providers and custom API aliases use the same session-scoped path. A committed receipt is required before submitting a prompt; confirmations, deferred changes, and revision/authorization failures are not treated as successful model changes.
 
 Canonical Stop and Steer read the current `execution_generation` before sending their controls. Steer targets that same generation across any safe retry and does not send the legacy `current_turn_only` field; an ambiguous rejection is never retried. Stop holds queued inputs when the owner advertises `queue_held`. The browser recognizes canonical `message.complete` status `cancelled` as interrupted.
+
+### Canvas Chat Sync
+
+`GET /api/workbench/documents/sync?chat_id=chat-1` returns `{ok: true, documents: [...]}` in library order, without `content` or `versions`. The server caches metadata until the library file changes. Adding `&id=<32 lowercase hex digits>` returns a full document including history in the same array, or an empty array if the item does not exist in that chat. Missing or invalid chat IDs and malformed document IDs return HTTP 400. The original full-library endpoint is unchanged.
+
+The first poll establishes a baseline. Subsequent polls report every newly observed AI-created item, skipping items already delivered by direct tool events. Multiple creations can be opened individually; a dirty editor or mobile chat defers automatic opening.
 
 ### Canvas Spreadsheets And Slide Decks
 

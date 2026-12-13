@@ -6,6 +6,7 @@ in SQLite so the board survives restarts and looks the same from every browser.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -217,22 +218,27 @@ def parse_opencode_events(raw):
 
 
 def parse_opencode_usage(raw):
-    usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0.0}
+    usage = {"input_tokens": None, "output_tokens": None, "cost": None}
     for line in (raw or "").splitlines():
         try:
             event = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
-        if event.get("type") != "step_finish":
+        if not isinstance(event, dict) or event.get("type") != "step_finish":
             continue
-        part = event.get("part") or {}
-        tokens = part.get("tokens") or {}
-        try:
-            usage["input_tokens"] += max(0, int(tokens.get("input") or 0))
-            usage["output_tokens"] += max(0, int(tokens.get("output") or 0))
-            usage["cost"] += max(0.0, float(part.get("cost") or 0))
-        except (TypeError, ValueError, OverflowError):
+        part = event.get("part")
+        if not isinstance(part, dict):
             continue
+        tokens = part["tokens"] if isinstance(part.get("tokens"), dict) else {}
+        for key, raw_value in (("input_tokens", tokens.get("input")), ("output_tokens", tokens.get("output")), ("cost", part.get("cost"))):
+            if raw_value is None or isinstance(raw_value, bool):
+                continue
+            try:
+                value = float(raw_value) if key == "cost" else int(raw_value)
+                if value >= 0 and math.isfinite(value):
+                    usage[key] = (usage[key] or 0) + value
+            except (TypeError, ValueError, OverflowError):
+                continue
     return usage
 
 
@@ -1713,7 +1719,7 @@ class JobEngine:
                 all_subs = {r["idx"]: r for r in db.execute("SELECT * FROM subtasks WHERE job_id=?", (job["id"],)).fetchall()}
                 running_here = sum(1 for r in all_subs.values() if r["status"] == "running")
                 queued = sorted((r for r in all_subs.values() if r["status"] == "queued"), key=lambda r: r["idx"])
-                totals = db.execute("SELECT COALESCE(SUM(input_tokens + output_tokens),0), COALESCE(SUM(cost),0) FROM worker_attempts WHERE job_id=?",
+                totals = db.execute("SELECT COALESCE(SUM(input_tokens),0) + COALESCE(SUM(output_tokens),0), COALESCE(SUM(cost),0) FROM worker_attempts WHERE job_id=?",
                                     (job["id"],)).fetchone()
                 over_budget = ((job["token_budget"] is not None and totals[0] >= job["token_budget"])
                                or (job["cost_budget"] is not None and totals[1] >= job["cost_budget"]))
@@ -1890,7 +1896,7 @@ class JobEngine:
                 db.execute("UPDATE worker_attempts SET status=?, finished_at=?, exit_code=?, error=?, log_path=? "
                            ", input_tokens=?, output_tokens=?, cost=?, usage_available=? WHERE job_id=? AND idx=? AND attempt=?",
                            (new_status, _now(), code, err, str(log_file), usage["input_tokens"], usage["output_tokens"],
-                            usage["cost"], int(sub["execution_runtime"] == "docker"), sub["job_id"], sub["idx"], attempt))
+                            usage["cost"], int(any(value is not None for value in usage.values())), sub["job_id"], sub["idx"], attempt))
                 self._event(db, sub["job_id"], "worker", f"subtask {sub['idx'] + 1} {new_status}" + (f": {err}" if err else ""))
             # Cascade failures: a queued subtask whose dependency failed (or timed
             # out / was stopped) can never run, so fail it — and, transitively,

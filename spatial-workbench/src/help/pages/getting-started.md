@@ -8,6 +8,10 @@ AI Workbench is a desktop workspace for conversations, files, notes, visual work
 
 ## Choose a workspace
 
+Start with **Set up Workbench** or **Settings** for a guided checklist and deployment checks. Checks do not exercise inference, run workers or verify backups. **Commands** (Ctrl/Cmd+K) searches destinations; pin frequently used tools here. Use the arrow keys and Enter to open a result. The browser's Back and Forward buttons follow workspace changes.
+
+In **Related work**, choose **Recent** for the last 20 updated items across chats or **Pinned** for items bookmarked on this browser. Pinning does not copy or back up the item.
+
 | Workspace | Use it for |
 | --- | --- |
 | Chat | The central conversation and attached context |
@@ -21,12 +25,14 @@ AI Workbench is a desktop workspace for conversations, files, notes, visual work
 | Agent Workbench | Connections, skills, memory, sessions, and tools |
 | Terminal | Shell access, interactive assistants, and version information |
 | Policy Settings | Workbench execution policies and approval controls |
+| Settings | Setup, configuration shortcuts and service checks |
+| Operations | Filter jobs, events, attempts, saved tools and sessions. Usage totals cover reported worker attempts from the latest 12 updated jobs only. |
 
 Chat stays in the center. Select a workspace in the left navigation to open it in the right-hand **Canvas**. In Documents or Projects, use **New** in the Canvas header to create an item and **Related work** to find chat-linked items or project files. In **Related work → Project**, use the file dropdown to navigate folders and open a workspace file, and the folder filter to find project Canvas items. Other workspaces remain available from the left navigation.
 
 Drag the canvas's left edge to resize it, or focus that edge and use the arrow keys. **Expand canvas** gives the workspace more room; **Restore canvas size** returns to your chosen width. **Close canvas** or **Chat** hides the canvas; the header's **Canvas** button reopens it without losing editor state. Escape closes an open Canvas menu first, or closes the Canvas when no menu is open.
 
-Phones use a dedicated **chat-only** layout: no tool rail, canvas, monitoring, or administration panels. Saved chats, model selection, attachments, and voice stay available in chat. Tool links do not open the canvas on phones. Browser speech is the mobile default; see [Chat](#help/chat) for voice support and privacy. Larger touch screens up to 1000 pixels wide also use chat-only mode.
+Screens up to 760 pixels wide use **chat-only** mode with Help, saved chats, model selection, attachments and voice. Tool links do not open Canvas here. Browser speech is the mobile default; see [Chat](#help/chat) for voice support and privacy. Wider touch screens use the full workspace.
 
 On intermediate desktop/tablet widths the canvas can cover the conversation temporarily. Close it to return to chat with your draft intact. A normal desktop page load starts with chat only; existing `?tab=...` links still open the requested tool.
 

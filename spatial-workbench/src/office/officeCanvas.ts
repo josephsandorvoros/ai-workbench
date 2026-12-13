@@ -1,6 +1,8 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import pptxgen from "pptxgenjs";
+import { recalculate } from "./calculation.ts";
+export { cellAddress, columnName, readCellInput } from "./calculation.ts";
 import { DEFAULT_SLIDES } from "./officeModels.ts";
 import type { OfficeCell, OfficeCellValue, SlideModel, SlidesModel, SlideElement, SpreadsheetModel } from "./officeModels.ts";
 export { DEFAULT_SLIDES, DEFAULT_SPREADSHEET } from "./officeModels.ts";
@@ -93,7 +95,7 @@ export function parseSpreadsheetModel(content: string): SpreadsheetModel {
   if (!model || model.version !== 1 || !Array.isArray(model.sheets) || model.sheets.length === 0 || model.sheets.length > MAX_SHEETS) {
     throw new Error("Spreadsheet data must contain 1–50 sheets in Canvas format.");
   }
-  return model;
+  return recalculate(model);
 }
 
 export function parseSlidesModel(content: string): SlidesModel {
@@ -120,9 +122,8 @@ export async function importXlsx(file: OfficeFile): Promise<SpreadsheetModel> {
     worksheet.eachRow({ includeEmpty: false }, (row) => {
       if (row.number > 100_000) throw new Error("This workbook has rows beyond the 100,000-row import limit.");
       row.eachCell({ includeEmpty: false }, (cell) => {
-        const raw = objectValue(cell.value);
-        const formula = typeof raw?.formula === "string" ? raw.formula : typeof raw?.sharedFormula === "string" ? raw.sharedFormula : "";
-        const result = raw && "result" in raw ? safeCellValue(raw.result) : null;
+        const formula = cell.formula;
+        const result = formula ? safeCellValue(cell.result) : null;
         const value = formula ? undefined : safeCellValue(cell.value);
         if (formula || (value !== null && value !== "")) {
           totalCells += 1;
@@ -137,7 +138,7 @@ export async function importXlsx(file: OfficeFile): Promise<SpreadsheetModel> {
     });
     return { name: worksheet.name, cells };
   });
-  return { version: 1, sheets };
+  return recalculate({ version: 1, sheets });
 }
 
 export async function exportXlsx(content: string): Promise<Blob> {
@@ -186,9 +187,10 @@ function normalizedSlidePath(target: string): string | null {
   return /^ppt\/slides\/slide\d+\.xml$/.test(result) ? result : null;
 }
 
-function colorFromNode(node: Element | null): string | undefined {
-  if (!node) return undefined;
-  const color = node.getElementsByTagNameNS(DRAWING_NS, "srgbClr").item(0)?.getAttribute("val");
+function solidColor(node: Element | null): string | undefined {
+  const fill = node && Array.from(node.childNodes).find((child) =>
+    child.nodeType === 1 && (child as Element).namespaceURI === DRAWING_NS && (child as Element).localName === "solidFill");
+  const color = (fill as Element | undefined)?.getElementsByTagNameNS(DRAWING_NS, "srgbClr").item(0)?.getAttribute("val");
   return color && /^[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : undefined;
 }
 
@@ -243,8 +245,8 @@ export async function importPptx(file: OfficeFile): Promise<SlidesModel> {
     for (const shape of shapes) {
       const paragraphs = Array.from(shape.getElementsByTagNameNS(DRAWING_NS, "p"));
       const text = paragraphs
-        .map((paragraph) => Array.from(paragraph.getElementsByTagNameNS(DRAWING_NS, "t")).map((run) => run.textContent ?? "").join(""))
-        .filter(Boolean)
+        .map((paragraph) => Array.from(paragraph.getElementsByTagNameNS(DRAWING_NS, "*"))
+          .map((node) => node.localName === "br" ? "\n" : node.localName === "t" ? node.textContent : "").join(""))
         .join("\n")
         .slice(0, 5000);
       if (!text) continue;
@@ -266,7 +268,7 @@ export async function importPptx(file: OfficeFile): Promise<SlidesModel> {
       const alignment = shape.getElementsByTagNameNS(DRAWING_NS, "pPr").item(0)?.getAttribute("algn");
       const rawId = shape.getElementsByTagNameNS(PRESENTATION_NS, "cNvPr").item(0)?.getAttribute("id") ?? "";
       const rawName = shape.getElementsByTagNameNS(PRESENTATION_NS, "cNvPr").item(0)?.getAttribute("name") ?? "";
-      const fill = colorFromNode(shape.getElementsByTagNameNS(PRESENTATION_NS, "spPr").item(0));
+      const fill = solidColor(shape.getElementsByTagNameNS(PRESENTATION_NS, "spPr").item(0));
       elements.push({
         id: uniqueId(rawName || rawId, seenIds),
         text,
@@ -275,13 +277,15 @@ export async function importPptx(file: OfficeFile): Promise<SlidesModel> {
         w: safeW,
         h: safeH,
         fontSize: Number.isFinite(fontSize) ? Math.max(8, Math.min(96, fontSize)) : 20,
-        color: colorFromNode(styleNode) ?? "18242B",
-        bold: styleNode?.getAttribute("b") === "1",
+        color: solidColor(styleNode) ?? "18242B",
+        bold: /^(1|true)$/.test(styleNode?.getAttribute("b") ?? ""),
+        italic: /^(1|true)$/.test(styleNode?.getAttribute("i") ?? ""),
         align: alignment === "ctr" ? "center" : alignment === "r" ? "right" : "left",
         ...(fill ? { fill } : {}),
       });
     }
-    slides.push({ background: "FFFFFF", elements });
+    const background = solidColor(slideXml.getElementsByTagNameNS(PRESENTATION_NS, "bgPr").item(0));
+    slides.push({ background: background ?? "FFFFFF", elements });
   }
   return { version: 1, width: slideWidth, height: slideHeight, slides };
 }
@@ -305,9 +309,10 @@ export async function exportPptx(content: string): Promise<Blob> {
         fontSize: element.fontSize,
         color: element.color,
         bold: element.bold,
+        italic: element.italic === true,
         align: element.align,
-        valign: "middle",
-        margin: 0.08,
+        valign: "top",
+        margin: 0,
         breakLine: false,
         ...(element.fill ? { fill: { color: element.fill } } : {}),
       });
@@ -316,25 +321,4 @@ export async function exportPptx(content: string): Promise<Blob> {
   const output = await presentation.write({ outputType: "blob" });
   if (!(output instanceof Blob)) throw new Error("PowerPoint export did not produce a downloadable file.");
   return output;
-}
-
-export function columnName(index: number): string {
-  let value = index + 1;
-  let result = "";
-  while (value > 0) {
-    value -= 1;
-    result = String.fromCharCode(65 + (value % 26)) + result;
-    value = Math.floor(value / 26);
-  }
-  return result;
-}
-
-export function cellAddress(row: number, column: number): string {
-  return `${columnName(column)}${row + 1}`;
-}
-
-export function readCellInput(input: string): OfficeCell {
-  if (input.startsWith("=")) return { formula: input };
-  if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(input.trim())) return { value: Number(input) };
-  return { value: input };
 }

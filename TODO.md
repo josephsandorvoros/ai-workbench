@@ -13,7 +13,7 @@ Work one feature at a time: implement and verify it, then pause for review befor
 - [x] Interactive HTML and visualizations: verified with a tool-enabled direct API in an isolated test.
 - [x] Diagrams: visual Excalidraw and Mermaid source/preview, verified with a tool-enabled direct API in an isolated test.
 - [x] Spreadsheets and slides: editable Canvas items with XLSX/PPTX import and export.
-- [ ] Questions and forms.
+- [x] Questions and forms: edit questions, save one answer set, export JSON.
 - [ ] Images.
   - [x] Open and upload workspace images; crop and annotate into a new PNG copy.
   - [ ] Verify image generation and editing through the configured Hermes provider, including workspace access and opening results.

@@ -185,6 +185,34 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual(listing["documents"][0]["project"], "demo")
             self.assertEqual(listing["documents"][0]["chat_id"], "chat-1")
 
+    def test_canvas_sync_scopes_metadata_and_details_to_one_chat(self):
+        with contract_server() as server:
+            path = "/api/workbench/documents/sync"
+            query = {"chat_id": "chat-1"}
+            for invalid in ({}, {"chat_id": "../other"}, {**query, "id": ""}):
+                with self.assertRaises(HTTPError) as error:
+                    server.get_json(path, invalid)
+                self.assertEqual(error.exception.code, 400)
+            for chat_id in ("chat-1", "chat-2"):
+                server.post_json("/api/workbench/documents/create-html", {
+                    "chat_id": chat_id, "title": "Chart", "placement": "chat", "html": "<p>Original</p>",
+                })
+            _, result = server.get_json(path, query)
+            item, = result["documents"]
+            self.assertEqual(item["chat_id"], "chat-1")
+            self.assertTrue(item["created_by_ai"])
+            with patch.object(Path, "read_text", side_effect=AssertionError("Unchanged library re-read")):
+                self.assertEqual(server.get_json(path, {"chat_id": "chat-2"})[1]["documents"][0]["chat_id"], "chat-2")
+            _, edited = server.post_json("/api/workbench/documents/edit", {
+                "id": item["id"], "revision": item["revision"], "content": "<p>Updated</p>",
+            })
+            _, result = server.get_json(path, query)
+            self.assertEqual(result["documents"], [{**item, "revision": 2, "updated_at": edited["document"]["updated_at"]}])
+            self.assertNotIn("content", item)
+            self.assertNotIn("versions", item)
+            self.assertEqual(server.get_json(path, {**query, "id": item["id"]})[1]["documents"], [edited["document"]])
+            self.assertEqual(server.get_json(path, {"chat_id": "chat-2", "id": item["id"]})[1]["documents"], [])
+
     def test_canvas_documents_reject_invalid_projects(self):
         with contract_server() as server:
             for project in ("../outside", "missing"):
@@ -256,7 +284,7 @@ class ApiContractTests(unittest.TestCase):
                 "version": 1, "width": 13.333, "height": 7.5,
                 "slides": [{"background": "FFFFFF", "elements": [{
                     "id": "title", "text": "Title", "x": 1, "y": 1, "w": 5, "h": 1,
-                    "fontSize": 28, "color": "18242B", "bold": True, "align": "left",
+                    "fontSize": 28, "color": "18242B", "bold": True, "italic": True, "align": "left",
                 }]}],
             }
             for kind, content in (("spreadsheet", spreadsheet), ("slides", slides)):
@@ -278,6 +306,7 @@ class ApiContractTests(unittest.TestCase):
                 self.assertEqual(changed_kind.exception.code, 400)
 
             invalid_office_items = [
+                {"kind": "slides", "content": json.dumps(slides).replace('"italic": true', '"italic": "yes"')},
                 {"kind": "spreadsheet", "content": "not json"},
                 {"kind": "spreadsheet", "content": json.dumps({"version": 1, "sheets": [{"name": "Sheet1", "cells": {"A1": {"formula": "SUM(A1:A2)"}}}]})},
                 {"kind": "spreadsheet", "content": json.dumps({"version": 1, "sheets": [{"name": "Data", "cells": {}}, {"name": "data", "cells": {}}]})},

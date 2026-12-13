@@ -17,9 +17,62 @@ import {
   importXlsx,
   readCellInput,
 } from "./officeCanvas.ts";
-import { adjustSlideGeometry } from "./officeModels.ts";
+import { adjustSlideGeometry, type SpreadsheetModel } from "./officeModels.ts";
+import { editCell, recalculate } from "./calculation.ts";
 
 Object.defineProperty(globalThis, "DOMParser", { configurable: true, value: XmlDomParser });
+
+test("unchanged grid and formula bar edits preserve typed cells and cached results", () => {
+  const model = { version: 1 as const, sheets: [{ name: "Data", cells: {
+    A1: { value: "001" }, B1: { value: false }, C1: { formula: "=IF(B1,1,0)", result: 0 },
+  } }] };
+  for (const [address, value] of [["A1", "001"], ["B1", "false"], ["C1", "=IF(B1,1,0)"], ["D1", ""]]) {
+    assert.equal(editCell(model, 0, address, value, false), model);
+  }
+  assert.equal(editCell(model, 0, "C1", "0", true), model);
+});
+
+test("edits refresh dependent formulas and remove unverified caches across sheets", async () => {
+  const model: SpreadsheetModel = { version: 1, sheets: [
+    { name: "Data", cells: { ...DEFAULT_SPREADSHEET.sheets[0].cells,
+      E2: { formula: "=-(d2 + 1) / 2 + 3 * $B$2" },
+      F2: { formula: "=SUM(B1:C2)+AVERAGE(B2:C2)-MIN(B2:C2)+MAX(B2:C2)+COUNT(B1:C2)" },
+    } },
+    { name: "Other", cells: { A1: { formula: "=Data!D2", result: 10 } } },
+  ] };
+  const edited = editCell(model, 0, "B2", "3", true);
+  assert.equal(edited.sheets[0].cells.D2.result, 15);
+  assert.equal(edited.sheets[0].cells.E2.result, 1);
+  assert.equal(edited.sheets[0].cells.F2.result, 16);
+  assert.equal(edited.sheets[1].cells.A1.result, undefined);
+  assert.equal(model.sheets[0].cells.D2.result, 10);
+  const blob = await exportXlsx(JSON.stringify(edited));
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await blob.arrayBuffer());
+  assert.equal(workbook.worksheets[0].getCell("D2").result, 15);
+  assert.equal(workbook.worksheets[1].getCell("A1").formula, "Data!D2");
+  assert.equal(workbook.worksheets[1].getCell("A1").result, undefined);
+});
+
+test("cycles, non-finite math, unsupported syntax and excessive work fail closed", () => {
+  const formulas = ["=B1", "=A1", "=1/0", "=SUM(A1:B1)", "=1;alert(1)", "=2**3",
+    "=SUM(A2:XFD100000)", `=${"(".repeat(500)}1${")".repeat(500)}`];
+  const cells = Object.fromEntries(formulas.map((formula, i) => [columnName(i) + "1", { formula, result: 42 }]));
+  const updated = recalculate({ version: 1, sheets: [{ name: "Data", cells }] }, true);
+  for (const [address, cell] of Object.entries(updated.sheets[0].cells)) {
+    assert.equal(cell.formula, cells[address].formula);
+    assert.equal(cell.result, undefined);
+  }
+});
+
+test("import translates shared references and preserves zero-valued Excel caches", async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Data");
+  sheet.fillFormula("B1:B2", "IF(A1,1,0)", [0, 0]);
+  const data = Uint8Array.from(new Uint8Array(await workbook.xlsx.writeBuffer())).buffer;
+  const imported = await importXlsx({ name: "shared.xlsx", size: data.byteLength, arrayBuffer: async () => data });
+  assert.deepEqual(imported.sheets[0].cells.B2, { formula: "=IF(A2,1,0)", result: 0 });
+});
 
 test("spreadsheet import and export preserve cell values and formulas", async () => {
   const blob = await exportXlsx(JSON.stringify(DEFAULT_SPREADSHEET));
@@ -67,7 +120,7 @@ test("archive glob expansion respects absolute ignores in brace-named directorie
 
 test("slide import and export preserve editable text geometry", async () => {
   const edited = adjustSlideGeometry(DEFAULT_SLIDES.slides[0].elements[0], DEFAULT_SLIDES.width, DEFAULT_SLIDES.height, "move", 0.5, 0.25);
-  const model = { ...DEFAULT_SLIDES, slides: [{ ...DEFAULT_SLIDES.slides[0], elements: [{ ...edited, text: "Edited title" }] }] };
+  const model = { ...DEFAULT_SLIDES, slides: [{ background: "263041", elements: [{ ...edited, text: "Edited\n\nTitle", italic: true, fill: "F0EFEE" }] }] };
   const blob = await exportPptx(JSON.stringify(model));
   const imported = await importPptx({
     name: "roundtrip.pptx",
@@ -75,7 +128,10 @@ test("slide import and export preserve editable text geometry", async () => {
     arrayBuffer: () => blob.arrayBuffer(),
   });
   assert.equal(imported.slides.length, 1);
-  assert.equal(imported.slides[0].elements[0].text, "Edited title");
+  assert.equal(imported.slides[0].background, "263041");
+  assert.equal(imported.slides[0].elements[0].text, "Edited\n\nTitle");
+  assert.equal(imported.slides[0].elements[0].italic, true);
+  assert.equal(imported.slides[0].elements[0].fill, "F0EFEE");
   assert.equal(imported.slides[0].elements[0].x, edited.x);
   assert.equal(imported.slides[0].elements[0].y, edited.y);
 });

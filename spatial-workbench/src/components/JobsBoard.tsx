@@ -443,7 +443,10 @@ export function JobsBoard({ active = true, onOpenFiles }: { active?: boolean; on
           {subtask.error && <p className="jobs-error">{subtask.error}</p>}
           {subtask.result && <pre className="jobs-output">{subtask.result}</pre>}
           {subtask.attempts && subtask.attempts.length > 0 && <div className="jobs-attempts" aria-label={`Worker ${subtask.idx + 1} attempt history`}>
-            {subtask.attempts.map((attempt) => <span key={attempt.attempt}>Attempt {attempt.attempt}: {attempt.status} · {attempt.usage_available === 0 ? "Usage unavailable" : `${(attempt.input_tokens || 0) + (attempt.output_tokens || 0)} tokens · $${(attempt.cost || 0).toFixed(4)}`}{attempt.project_branch ? ` · ${attempt.project_branch}` : ""}{attempt.error ? ` · ${attempt.error}` : ""}</span>)}
+            {subtask.attempts.map((attempt) => <span key={attempt.attempt}>Attempt {attempt.attempt}: {attempt.status} · {attempt.usage_available === 0 || !attempt.finished_at ? "Usage unavailable" : <>
+              {attempt.input_tokens == null || attempt.output_tokens == null ? "Token total unavailable" : `${attempt.input_tokens + attempt.output_tokens} tokens`}
+              {" · "}{attempt.cost == null ? "Cost unavailable" : `$${attempt.cost.toFixed(4)}`}
+            </>}{attempt.project_branch ? ` · ${attempt.project_branch}` : ""}{attempt.error ? ` · ${attempt.error}` : ""}</span>)}
           </div>}
           {selected.project_path && subtask.attempts?.some((attempt) => attempt.project_branch) && <div className="jobs-project-actions">
             <button className="btn secondary small" type="button" onClick={async () => {

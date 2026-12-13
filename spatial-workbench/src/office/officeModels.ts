@@ -26,6 +26,7 @@ export interface SlideElement {
   fontSize: number;
   color: string;
   bold: boolean;
+  italic?: boolean;
   align: "left" | "center" | "right";
   fill?: string;
 }

@@ -20,6 +20,8 @@ import { JobsBoard } from "./components/JobsBoard";
 import { FreeModelsMenu } from "./components/FreeModelsMenu";
 import { HelpMenu } from "./components/HelpMenu";
 import { TerminalWorkbench, countUpdates, loadUpdates } from "./components/TerminalWorkbench";
+import OperationsWorkbench from "./components/OperationsWorkbench";
+import { SetupPanel } from "./components/SetupPanel";
 import type { UpdatesStatus } from "./api/compatClient";
 import {
   executeShellCommand,
@@ -103,7 +105,7 @@ interface MetricPillProps {
   detail?: string;
 }
 
-type WorkspaceTab = "documents" | "sessions" | "project" | "source-control" | "jobs" | "board" | "wiki" | "agent" | "terminal" | "guardrails";
+type WorkspaceTab = "documents" | "sessions" | "project" | "source-control" | "jobs" | "board" | "wiki" | "agent" | "terminal" | "guardrails" | "operations" | "settings";
 
 const SpatialBoard = lazy(() => import("./components/SpatialBoard").then((module) => ({ default: module.SpatialBoard })));
 
@@ -113,6 +115,18 @@ const workspaceTabs: Array<{
   detail: string;
   icon: string;
 }> = [
+  {
+    id: "settings",
+    label: "Settings",
+    detail: "Get started, check readiness and configure services.",
+    icon: "M4 7h5m4 0h7M4 17h9m4 0h3M9 5h4v4H9zM13 15h4v4h-4z",
+  },
+  {
+    id: "operations",
+    label: "Operations",
+    detail: "Activity history, usage and costs.",
+    icon: "M4 19V9m6 10V4m6 15v-6m4 6H2",
+  },
   {
     id: "documents",
     label: "Documents",
@@ -176,17 +190,132 @@ const workspaceTabs: Array<{
 ];
 
 const WORKSPACE_TAB_STORAGE_KEY = "homelabSpatialWorkbench.activeWorkspaceTab";
+const groups: Record<string, WorkspaceTab[]> = {
+  Workspace: ["sessions", "documents", "project", "wiki", "board"],
+  Development: ["source-control", "terminal"],
+  Automation: ["jobs", "agent"],
+  System: ["operations", "settings", "guardrails"],
+};
+
+function tool(id: WorkspaceTab) {
+  return workspaceTabs.find((tab) => tab.id === id)!;
+}
+
+function readTools(key: string): WorkspaceTab[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(saved)) return saved.filter(isWorkspaceTab);
+    throw new Error("Invalid tool list");
+  } catch (error) {
+    console.warn("Cannot read workspace shortcuts", error);
+    return [];
+  }
+}
+
+function WorkspaceCommands({ current, navigate }: { current: WorkspaceTab | null; navigate: (tab: WorkspaceTab | null) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [pins, setPins] = useState(() => readTools("workbench.pins"));
+  const [recent, setRecent] = useState(() => readTools("workbench.recent"));
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (current) setRecent((items) => [current, ...items.filter((id) => id !== current)].slice(0, 5));
+  }, [current]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("workbench.pins", JSON.stringify(pins));
+      localStorage.setItem("workbench.recent", JSON.stringify(recent));
+      setError("");
+    } catch {
+      setError("Shortcuts are only available until reload. Browser storage is unavailable.");
+    }
+  }, [pins, recent]);
+  function open() {
+    setQuery("");
+    setIndex(0);
+    dialog.current?.showModal();
+    input.current?.focus();
+  }
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if ((!e.ctrlKey && !e.metaKey) || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      open();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  const commands = [
+    ...new Set([...pins, ...recent, ...Object.values(groups).flat()]),
+  ].map(tool).filter((tab) => `${tab.label} ${tab.detail}`.toLowerCase().includes(query.trim().toLowerCase()));
+  function choose(tab: WorkspaceTab | null) {
+    dialog.current?.close();
+    navigate(tab);
+  }
+  const chat = "chat".includes(query.trim().toLowerCase());
+  const count = commands.length + Number(chat);
+  const selected = Math.min(index, count - 1);
+  useEffect(() => {
+    dialog.current?.querySelector(".highlight")?.scrollIntoView({ block: "nearest" });
+  }, [selected, query]);
+  return <>
+    <button className="canvas-trigger" type="button" aria-label="Commands" onClick={open}>Commands <kbd>Ctrl K</kbd></button>
+    <dialog ref={dialog} className="command-dialog" aria-label="Workspace commands">
+      <div className="command-line">
+        <input ref={input} aria-label="Search commands" placeholder="Find a workspace or action" value={query}
+          onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
+          onKeyDown={(e) => {
+            if (!count) return;
+            if (e.key === "Enter") choose(commands[selected]?.id ?? null);
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setIndex((selected + (e.key === "ArrowDown" ? 1 : -1) + count) % count);
+            }
+          }} />
+        <button type="button" className="btn secondary" onClick={() => dialog.current?.close()}>Close</button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!count && <p>No matching commands.</p>}
+      {commands.map(({ id, label, detail }, i) => <div key={id} className={`command-line ${selected === i ? "highlight" : ""}`}>
+        <button type="button" title={detail} onClick={() => choose(id)}>{label}
+          <small>{pins.includes(id) ? "Pinned" : recent.includes(id) ? "Recent" : ""}</small>
+        </button>
+        <button type="button" aria-label={`${pins.includes(id) ? "Unpin" : "Pin"} ${label}`}
+          onClick={() => setPins(pins.includes(id) ? pins.filter((item) => item !== id) : [...pins, id])}>
+          {pins.includes(id) ? "Unpin" : "Pin"}
+        </button>
+      </div>)}
+      {chat && <div className={`command-line ${selected === commands.length ? "highlight" : ""}`}><button type="button" onClick={() => choose(null)}>Chat</button></div>}
+    </dialog>
+  </>;
+}
 
 function isWorkspaceTab(value: string | null): value is WorkspaceTab {
   return Boolean(value && workspaceTabs.some((tab) => tab.id === value));
 }
 
+function workspaceFromUrl(): WorkspaceTab | null {
+  const tab = new URLSearchParams(window.location.search).get("tab");
+  if (tab === "chat") return "sessions";
+  if (tab === "artifacts") return "project";
+  return isWorkspaceTab(tab) ? tab : null;
+}
+
+function pushWorkspace(tab: WorkspaceTab | null) {
+  if (workspaceFromUrl() === tab) return;
+  const url = new URL(window.location.href);
+  if (tab) url.searchParams.set("tab", tab);
+  else url.searchParams.delete("tab");
+  if (tab !== "project") url.searchParams.delete("preview");
+  window.history.pushState(null, "", url);
+}
+
 function getInitialWorkspaceTab(): WorkspaceTab {
+  const requested = workspaceFromUrl();
+  if (requested) return requested;
   try {
-    const fromUrl = new URLSearchParams(window.location.search).get("tab");
-    if (fromUrl === "chat") return "sessions";
-    if (fromUrl === "artifacts") return "project";
-    if (isWorkspaceTab(fromUrl)) return fromUrl;
     const fromStorage = window.localStorage.getItem(WORKSPACE_TAB_STORAGE_KEY);
     if (fromStorage === "chat") return "sessions";
     if (fromStorage === "artifacts") return "project";
@@ -260,11 +389,7 @@ export function App() {
   const [runtimeLog, setRuntimeLog] = useState<ShellCommandStreamEvent[]>([]);
   const [streamStatus, setStreamStatus] = useState<CapabilityState>("unavailable");
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<WorkspaceTab>(() => getInitialWorkspaceTab());
-  const [canvasOpen, setCanvasOpen] = useState(() => {
-    if (mobileChat) return false;
-    const tab = new URLSearchParams(window.location.search).get("tab");
-    return isWorkspaceTab(tab) || tab === "artifacts" || tab === "chat";
-  });
+  const [canvasOpen, setCanvasOpen] = useState(() => !mobileChat && !!workspaceFromUrl());
   const [visitedTabs, setVisitedTabs] = useState<WorkspaceTab[]>(() => canvasOpen ? [activeWorkspaceTab] : []);
   const [lastCanvasView, setLastCanvasView] = useState<"documents" | "project">(
     () => activeWorkspaceTab === "project" ? "project" : "documents",
@@ -287,7 +412,11 @@ export function App() {
   const [openCreatedRequest, setOpenCreatedRequest] = useState(0);
   const [canvasItemNotice, setCanvasItemNotice] = useState(false);
   const [canvasSyncError, setCanvasSyncError] = useState("");
+  const [configError, setConfigError] = useState("");
+  const [monitorError, setMonitorError] = useState("");
+  const [retry, setRetry] = useState(0);
   const [sourceControlPath, setSourceControlPath] = useState("");
+  const [settingsRequest, setSettingsRequest] = useState(0);
   const [updates, setUpdates] = useState<UpdatesStatus | null>(null);
   const refreshUpdates = useCallback((force = false) => {
     loadUpdates(force).then(setUpdates).catch(() => undefined);
@@ -358,8 +487,9 @@ export function App() {
         const nextConfig = await compatClient.getConfig();
         if (cancelled) return;
         setConfig(nextConfig);
-      } catch (_error) {
-        // Config is best-effort; stats polling drives the visible state.
+        setConfigError("");
+      } catch (reason) {
+        if (!cancelled) setConfigError(`Configuration unavailable: ${String(reason)}`);
       }
     }
 
@@ -370,7 +500,9 @@ export function App() {
         const nextStats = await compatClient.getStats();
         if (cancelled) return;
         setStats(nextStats);
-      } catch (_error) {
+        setMonitorError(nextStats.status === "error" ? nextStats.message || "Monitor unavailable." : "");
+      } catch (reason) {
+        if (!cancelled) setMonitorError(`Monitor unavailable: ${String(reason)}`);
       } finally {
         statsInFlight = false;
         if (!cancelled) {
@@ -416,7 +548,7 @@ export function App() {
         window.clearTimeout(statsTimer);
       }
     };
-  }, [mobileChat]);
+  }, [mobileChat, retry]);
 
   useEffect(() => {
     let disposed = false;
@@ -513,76 +645,122 @@ export function App() {
     }
   }
 
-  function selectWorkspaceTab(tab: WorkspaceTab) {
-    if (mobileChat) return;
+  const showWorkspace = useCallback((tab: WorkspaceTab | null) => {
+    setCanvasOpen(!!tab);
+    if (!tab) return;
     setActiveWorkspaceTab(tab);
     if (tab === "documents" || tab === "project") setLastCanvasView(tab);
     setVisitedTabs((current) => current.includes(tab) ? current : [...current, tab]);
-    setCanvasOpen(true);
     persistWorkspaceTab(tab);
+  }, []);
+
+  useEffect(() => {
+    if (mobileChat) return;
+    const restore = () => showWorkspace(workspaceFromUrl());
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [mobileChat, showWorkspace]);
+
+  function selectWorkspaceTab(tab: WorkspaceTab) {
+    if (mobileChat) return;
+    pushWorkspace(tab);
+    showWorkspace(tab);
   }
 
-  useEffect(() => {
-    function onCreated(event: Event) {
-      const detail = (event as CustomEvent<{ chatId: string; document: CanvasDocument }>).detail;
-      if (!detail?.document || detail.chatId !== activeChatId) return;
-      setCreatedCanvasItem(detail.document);
-      const activeDirty = showCanvas && (
-        (activeWorkspaceTab === "project" && projectContext.dirty) ||
-        (activeWorkspaceTab === "wiki" && wikiContext.dirty)
-      );
-      if (mobileChat || documentContext.dirty || activeDirty) {
-        setCanvasItemNotice(true);
-      } else {
-        setCanvasItemNotice(false);
-        setOpenCreatedRequest((current) => current + 1);
-        selectWorkspaceTab("documents");
-      }
-    }
-    window.addEventListener(CANVAS_ITEM_CREATED_EVENT, onCreated);
-    return () => window.removeEventListener(CANVAS_ITEM_CREATED_EVENT, onCreated);
-  }, [activeChatId, showCanvas, activeWorkspaceTab, projectContext.dirty, wikiContext.dirty, documentContext.dirty, mobileChat]);
+  type Notice = Pick<CanvasDocument, "id" | "title" | "chat_id">;
+  const [canvasNotices, setCanvasNotices] = useState<Notice[]>([]);
+  const [openNotice, setOpenNotice] = useState<{ item: Notice; automatic: boolean; document?: CanvasDocument } | null>(null);
+  const [noticeError, setNoticeError] = useState("");
+  const activeDirty = documentContext.dirty || (showCanvas && (
+    (activeWorkspaceTab === "project" && projectContext.dirty) ||
+    (activeWorkspaceTab === "wiki" && wikiContext.dirty)
+  ));
 
   useEffect(() => {
+    if (!openNotice || openNotice.item.chat_id !== activeChatId) return;
+    if (mobileChat || (openNotice.automatic && activeDirty)) {
+      setOpenNotice(null);
+      return;
+    }
+    let active = true;
+    async function open(request: NonNullable<typeof openNotice>) {
+      try {
+        const item = request.document ?? (await compatClient.getCanvasDocument(request.item.chat_id, request.item.id)).documents[0];
+        if (!active) return;
+        if (!item) throw new Error("This item is no longer in the chat.");
+        setCreatedCanvasItem(item);
+        setCanvasItemNotice(true);
+        setOpenCreatedRequest((current) => current + 1);
+        selectWorkspaceTab("documents");
+        setNoticeError("");
+      } catch (reason) {
+        if (active) setNoticeError(`Could not open Canvas item: ${reason instanceof Error ? reason.message : String(reason)}`);
+      } finally {
+        if (active) setOpenNotice(null);
+      }
+    }
+    void open(openNotice);
+    return () => { active = false; };
+  }, [openNotice, activeChatId, activeDirty, mobileChat]);
+
+  useEffect(() => {
+    // DocumentCanvas acknowledges only after the user accepts any discard prompt.
+    if (!canvasItemNotice && createdCanvasItem) {
+      setCanvasNotices((items) => items.filter((item) => item.id !== createdCanvasItem.id));
+    }
+  }, [canvasItemNotice, createdCanvasItem]);
+
+  useEffect(() => {
+    setOpenNotice(null);
+    setCanvasNotices([]);
+    setNoticeError("");
+    setCanvasSyncError("");
     if (!activeChatId) return;
     const chatId = activeChatId;
     let active = true;
     let inFlight = false;
     const tracker = new CanvasCreationTracker();
-    const rememberCreated = (event: Event) => {
+    const onCreated = (event: Event) => {
       const detail = (event as CustomEvent<{ chatId: string; document: CanvasDocument }>).detail;
-      if (detail?.chatId === chatId && detail.document) tracker.remember(detail.document.id);
+      if (detail?.chatId !== chatId || detail.document?.chat_id !== chatId || !tracker.remember(detail.document.id)) return;
+      const { id, title, chat_id } = detail.document;
+      const item = { id, title, chat_id };
+      setCanvasNotices((items) => [item, ...items]);
+      setOpenNotice((pending) => pending ?? { item, automatic: true, document: detail.document });
     };
     async function syncCreatedItems() {
-      if (inFlight) return;
+      if (inFlight || (document.hidden && trackerReady)) return;
       inFlight = true;
       try {
-        const result = await compatClient.listCanvasDocuments();
+        const result = await compatClient.listCanvasSummaries(chatId);
         if (!result.ok) throw new Error("The document library is unavailable.");
         if (!active) return;
         const created = tracker.update(result.documents, chatId);
+        trackerReady = true;
         setCanvasSyncError("");
-        if (created) {
-          window.dispatchEvent(new CustomEvent(CANVAS_ITEM_CREATED_EVENT, { detail: { chatId, document: created } }));
-        }
+        if (created.length) setCanvasNotices((items) => [...created, ...items]);
+        if (created.length === 1) setOpenNotice((pending) => pending ?? { item: created[0], automatic: true });
       } catch (reason) {
         if (active) setCanvasSyncError(`Could not check for new Canvas items: ${reason instanceof Error ? reason.message : String(reason)}`);
       } finally {
         inFlight = false;
       }
     }
-    window.addEventListener(CANVAS_ITEM_CREATED_EVENT, rememberCreated);
+    let trackerReady = false;
+    window.addEventListener(CANVAS_ITEM_CREATED_EVENT, onCreated);
     void syncCreatedItems();
     const timer = window.setInterval(() => void syncCreatedItems(), 3000);
     return () => {
       active = false;
       window.clearInterval(timer);
-      window.removeEventListener(CANVAS_ITEM_CREATED_EVENT, rememberCreated);
+      window.removeEventListener(CANVAS_ITEM_CREATED_EVENT, onCreated);
     };
   }, [activeChatId]);
 
   function closeCanvas() {
-    setCanvasOpen(false);
+    pushWorkspace(null);
+    showWorkspace(null);
     canvasTriggerRef.current?.focus();
   }
 
@@ -614,10 +792,11 @@ export function App() {
           <h1>AI Workbench</h1>
           <p className="hero-tagline">Your models. Your rules.</p>
         </div>
-        {!mobileChat && <div className="hero-status">
-          <FreeModelsMenu />
+        <div className="hero-status">
+          {!mobileChat && <WorkspaceCommands current={showCanvas ? activeWorkspaceTab : null} navigate={(tab) => tab ? selectWorkspaceTab(tab) : closeCanvas()} />}
+          {!mobileChat && <FreeModelsMenu />}
           <HelpMenu />
-          <button
+          {!mobileChat && <button
             ref={canvasTriggerRef}
             className="canvas-trigger"
             type="button"
@@ -627,8 +806,8 @@ export function App() {
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M14 4v16" /></svg>
             Canvas
-          </button>
-        </div>}
+          </button>}
+        </div>
         {!mobileChat && <div className="hero-metrics" aria-label="Node monitor">
           <MetricPill label="CPU" value={formatPercent(stats?.cpu?.usage_percent)} reading={stats?.cpu?.usage_percent} detail={`${stats?.cpu?.core_count ?? "--"} vCPU`} />
           <MetricPill label="CPU T" value={formatTemperature(cpuTemp)} reading={cpuTemp} detail="Scale: 0-100 C" />
@@ -686,7 +865,7 @@ export function App() {
             aria-label="Chat"
             aria-current={!canvasOpen ? "page" : undefined}
             onClick={() => {
-              setCanvasOpen(false);
+              closeCanvas();
               document.querySelector<HTMLTextAreaElement>(".agent-chat-input")?.focus();
             }}
             title="Chat"
@@ -694,10 +873,10 @@ export function App() {
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 5h16v12H7l-3 3V5Zm4 4h8m-8 4h5" /></svg>
             <span>Chat</span>
           </button>
-          <span className="activity-label">Canvas</span>
-          {workspaceTabs.map((tab) => (
+          {Object.entries(groups).map(([group, ids]) => <div role="group" aria-label={group} key={group}>
+          <span className="activity-label">{group}</span>
+          {ids.map(tool).map((tab) => (
             <div className="activity-group-item" key={tab.id}>
-              {tab.id === "sessions" && <span className="activity-label">Tools</span>}
               <button
                 aria-current={canvasOpen && activeWorkspaceTab === tab.id ? "page" : undefined}
                 aria-label={tab.label}
@@ -713,13 +892,18 @@ export function App() {
               </button>
             </div>
           ))}
+          </div>)}
           <HermesActivity activity={hermesActivity} />
         </nav>}
 
         <section className="conversation-stage" aria-label="Conversation">
-          <AgentChat onActiveSessionChange={setActiveChatId} onHermesActivityChange={setHermesActivity} canvasSyncError={canvasSyncError} canvasNotice={canvasItemNotice && createdCanvasItem?.chat_id === activeChatId ? createdCanvasItem.title : undefined} onOpenCanvasItem={() => {
-            setOpenCreatedRequest((current) => current + 1);
-            selectWorkspaceTab("documents");
+          <AgentChat onActiveSessionChange={setActiveChatId} onHermesActivityChange={setHermesActivity}
+            onSetup={() => selectWorkspaceTab("settings")}
+            onRetryServices={() => setRetry((n) => n + 1)}
+            canvasSyncError={[configError, !mobileChat && monitorError, canvasSyncError].filter(Boolean).join(" ")}
+            canvasNotice={canvasNotices.filter((item) => item.chat_id === activeChatId)} canvasNoticeError={noticeError} onOpenCanvasItem={(id) => {
+            const item = canvasNotices.find((notice) => notice.id === id);
+            if (item) setOpenNotice({ item, automatic: false });
           }} canvasContext={!showCanvas ? null
             : activeWorkspaceTab === "documents" ? documentContext
               : activeWorkspaceTab === "project" ? projectContext
@@ -873,7 +1057,7 @@ export function App() {
               role="region"
               aria-label="Agent Workbench"
             >
-              {visitedTabs.includes("agent") && <AgentWorkbench />}
+              {visitedTabs.includes("agent") && <AgentWorkbench settingsRequest={settingsRequest} />}
             </div>
             <div
               hidden={activeWorkspaceTab !== "terminal"}
@@ -895,6 +1079,11 @@ export function App() {
             >
               {visitedTabs.includes("guardrails") && <GuardrailsWorkbench />}
             </div>
+            {showCanvas && activeWorkspaceTab === "operations" && <div role="region" aria-label="Operations"><OperationsWorkbench /></div>}
+            {showCanvas && activeWorkspaceTab === "settings" && <div role="region" aria-label="Settings"><SetupPanel navigate={(tab) => {
+              if (tab === "agent") setSettingsRequest((n) => n + 1);
+              selectWorkspaceTab(tab);
+            }} /></div>}
           </div>
         </section>
 

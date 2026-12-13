@@ -1,6 +1,6 @@
 import Editor, { DiffEditor } from "@monaco-editor/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ActiveCanvasContext } from "../agent/activeCanvasContext";
+import { fileProject, type ActiveCanvasContext } from "../agent/activeCanvasContext";
 import { CANVAS_PROJECT_FILE_LINKED_EVENT } from "../agent/chatSessions";
 import { updateAgentProvider, useAgentProvider } from "../agent/agentStore";
 import { compatClient, type AppPreviewSession, type CapabilityState, type GitHostConnection, type GitProvider, type WorkspaceEntry, type WorkspaceGitPreview } from "../api/compatClient";
@@ -177,7 +177,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
   const editable = ["text", "json", "html", "markdown"].includes(fileKind);
   useEffect(() => {
     onContextChange?.(openFile
-      ? { space: "Projects", detail: openFile.path, dirty, imageFile: fileKind === "image", content: editable ? editorContent : undefined }
+      ? { space: "Projects", project: fileProject(openFile.path), detail: openFile.path, dirty, imageFile: fileKind === "image", content: editable ? editorContent : undefined }
       : { space: "Projects", detail: "No file open" });
   }, [onContextChange, openFile, editorContent, dirty, editable, fileKind]);
   useEffect(() => {
@@ -1381,12 +1381,14 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
             <div className={`workspace-file-preview ${previewBackground}`}><iframe title={`Preview of ${openFile.path}`} sandbox="allow-scripts" srcDoc={editorContent} /></div>
           ) : openFile && viewMode === "view" && fileKind === "markdown" ? (
             <div className="workspace-file-preview markdown"><Markdown content={editorContent} /></div>
+          ) : !openFile ? (
+            <p className="muted">Open a project file to preview or edit it here.</p>
           ) : (
           <div className="monaco-editor-host">
           <Editor
             height="100%"
             language={editorLanguage}
-            path={openFile ? `${openFile.path}${fileKind === "json" && viewMode === "view" ? ".formatted-view" : ""}` : "workspace://empty.txt"}
+            path={`${openFile.path}${fileKind === "json" && viewMode === "view" ? ".formatted-view" : ""}`}
             theme="vs-dark"
             value={displayedContent}
             loading={<p className="muted">Loading editor...</p>}
@@ -1398,7 +1400,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
             options={{
               fontSize: 13,
               minimap: { enabled: false },
-              readOnly: historyBusy || !openFile || (fileKind === "json" && viewMode === "view"),
+              readOnly: historyBusy || (fileKind === "json" && viewMode === "view"),
               scrollBeyondLastLine: false,
               wordWrap: "on",
             }}

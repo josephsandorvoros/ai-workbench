@@ -106,7 +106,7 @@ export function SlidesCanvas({ content, onChange, disabled }: {
         {importing ? "Importing…" : "Import PPTX"}
       </button>
       <input ref={fileInput} className="office-file-input" type="file" accept=".pptx" aria-label="Import PPTX presentation" onChange={(event) => void handleImport(event.target.files?.[0])} />
-      <span className="office-import-note">Canvas imports editable text and positions; presentation styling and media are not retained.</span>
+      <span className="office-import-note">Imports editable text, approximate positions, first-run styling and solid RGB backgrounds and fills. Themes, mixed styling and media are not retained.</span>
     </div>
     {status && <p className="office-status" role="status">{status}</p>}
     <div className="slides-toolbar">
@@ -153,6 +153,9 @@ export function SlidesCanvas({ content, onChange, disabled }: {
           <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
         </select></label>
         <button className="btn secondary slide-bold-button" type="button" aria-label="Bold" aria-pressed={selected.bold} disabled={disabled} onClick={() => updateElement((element) => ({ ...element, bold: !element.bold }))}>B</button>
+        <button className="btn secondary slide-bold-button" type="button" aria-label="Italic" aria-pressed={!!selected.italic} disabled={disabled} onClick={() => updateElement((element) => ({ ...element, italic: !element.italic }))}><i>I</i></button>
+        <label>Fill<input type="color" value={`#${(selected.fill ?? slide.background).replace(/^#/, "")}`} disabled={disabled} onChange={(event) => updateElement((element) => ({ ...element, fill: event.target.value.slice(1).toUpperCase() }))} /></label>
+        {selected.fill && <button className="btn secondary" type="button" disabled={disabled} onClick={() => updateElement((element) => ({ ...element, fill: undefined }))}>No fill</button>}
         <button className="btn secondary" type="button" disabled={disabled} onClick={() => {
           updateModel((current) => ({
             ...current,
@@ -175,6 +178,7 @@ export function SlidesCanvas({ content, onChange, disabled }: {
             color: `#${element.color.replace(/^#/, "")}`,
             fontSize: `${element.fontSize * 100 / 72 / model.width}cqw`,
             fontWeight: element.bold ? 700 : 400,
+            fontStyle: element.italic ? "italic" : "normal",
             textAlign: element.align,
             ...(element.fill ? { backgroundColor: `#${element.fill.replace(/^#/, "")}` } : {}),
           }}>

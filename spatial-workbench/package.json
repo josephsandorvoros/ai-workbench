@@ -10,6 +10,7 @@
     "licenses": "node scripts/license-notices.mjs",
     "test": "node --test --experimental-strip-types src/**/*.test.ts && node --test scripts/license-notices.test.mjs",
     "preview": "vite preview",
+    "test:browser": "node --test scripts/browser.test.mjs",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
   },
@@ -63,6 +64,7 @@
     "unzipper": "0.12.5"
   },
   "devDependencies": {
+    "playwright": "1.63.0",
     "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",

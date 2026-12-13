@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canvasContextPrompt } from "./activeCanvasContext.ts";
+import { canvasContextPrompt, fileProject } from "./activeCanvasContext.ts";
+
+test("project instructions only accompany a scoped Canvas selection", () => {
+  const project = fileProject("projects/demo/src/main.ts");
+  assert.equal(project, "projects/demo");
+  assert.equal(fileProject("other/file.txt"), "other");
+  assert.equal(fileProject("README.md"), undefined);
+  assert.match(canvasContextPrompt({ space: "Projects", project }, "c", "Use npm"), /Use npm/);
+  assert.doesNotMatch(canvasContextPrompt({ space: "Wiki" }, "c", "Use npm"), /Use npm/);
+});
 
 test("canvas context identifies an open document and protects unsaved work", () => {
   const prompt = canvasContextPrompt({

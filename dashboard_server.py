@@ -331,6 +331,8 @@ class DashboardState:
         self.workbench_state_path = HERMES_HOME / "spatial-workbench" / "state.json"
         self.workbench_state_lock = threading.Lock()
         self.canvas_documents_path = HERMES_HOME / "spatial-workbench" / "documents.json"
+        self.canvas_summary_stamp = None
+        self.canvas_summaries = []
         self.canvas_project_files_path = HERMES_HOME / "spatial-workbench" / "project-files.json"
         self.gateway_session_ids_path = HERMES_HOME / "spatial-workbench" / "gateway_session_ids.json"
         try:
@@ -580,15 +582,29 @@ class DashboardState:
             except OSError as exc:
                 return {"ok": False, "message": f"Artifact read failed: {exc}"}
 
-    def list_canvas_documents(self):
+    def list_canvas_documents(self, *, chat_id=None, document_id=None):
         with self.workbench_state_lock:
             try:
-                if not self.canvas_documents_path.exists():
-                    documents = []
+                summaries = chat_id is not None and document_id is None
+                try:
+                    stat = self.canvas_documents_path.stat()
+                except FileNotFoundError:
+                    return {"ok": True, "documents": []}
+                stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+                if summaries and self.canvas_summary_stamp == stamp:
+                    documents = self.canvas_summaries
                 else:
                     documents = json.loads(self.canvas_documents_path.read_text(encoding="utf-8"))
-                    if not isinstance(documents, list):
+                    if not isinstance(documents, list) or not all(isinstance(doc, dict) for doc in documents):
                         raise ValueError("Invalid document library")
+                    if summaries:
+                        fields = ("id", "chat_id", "title", "kind", "project", "revision", "updated_at", "created_by_ai")
+                        documents = [{key: doc[key] for key in fields if key in doc} for doc in documents]
+                        self.canvas_summaries = documents
+                        self.canvas_summary_stamp = stamp
+                if chat_id is not None:
+                    documents = [doc for doc in documents if doc.get("chat_id") == chat_id
+                                 and (document_id is None or doc.get("id") == document_id)]
                 return {"ok": True, "documents": documents}
             except (OSError, ValueError) as exc:
                 return {"ok": False, "message": f"Document library unavailable: {exc}"}
@@ -688,6 +704,8 @@ class DashboardState:
                     raise ValueError("Slide font sizes must be between 8 and 96 points")
                 if not valid_color(element.get("color")) or not isinstance(element.get("bold"), bool):
                     raise ValueError("Slide text needs a valid color and bold setting")
+                if not isinstance(element.get("italic", False), bool):
+                    raise ValueError("Slide italic setting must be a boolean")
                 if element.get("align") not in ("left", "center", "right"):
                     raise ValueError("Slide text alignment must be left, center, or right")
                 if element.get("fill") is not None and not valid_color(element["fill"]):
@@ -4389,6 +4407,18 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return
         if self.path == "/api/workbench/documents":
             result = self.state.list_canvas_documents()
+            self._send_json(result, status=200 if result.get("ok") else 500)
+            return
+        if self.path.split("?", 1)[0] == "/api/workbench/documents/sync":
+            params = self._query_params()
+            chat_id, document_id = params.get("chat_id", ""), params.get("id")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", chat_id):
+                self._send_json({"ok": False, "message": "A valid chat ID is required"}, status=400)
+                return
+            if document_id is not None and not re.fullmatch(r"[0-9a-f]{32}", document_id):
+                self._send_json({"ok": False, "message": "A valid document ID is required"}, status=400)
+                return
+            result = self.state.list_canvas_documents(chat_id=chat_id, document_id=document_id)
             self._send_json(result, status=200 if result.get("ok") else 500)
             return
         if self.path.split("?", 1)[0] == "/api/workbench/project-files":

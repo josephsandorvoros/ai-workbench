@@ -138,9 +138,12 @@ interface AgentChatProps {
   onActiveSessionChange?: (id: string) => void;
   onHermesActivityChange?: (activity: HermesActivity) => void;
   canvasContext?: ActiveCanvasContext | null;
-  canvasNotice?: string;
+  canvasNotice?: { id: string; title: string }[];
+  canvasNoticeError?: string;
   canvasSyncError?: string;
-  onOpenCanvasItem?: () => void;
+  onSetup?: () => void;
+  onRetryServices?: () => void;
+  onOpenCanvasItem?: (id: string) => void;
 }
 
 function formatTime(timestamp: number) {
@@ -273,7 +276,7 @@ function handleSlashCommand(
   }
 }
 
-export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasSyncError, onOpenCanvasItem }: AgentChatProps) {
+export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasNoticeError, canvasSyncError, onOpenCanvasItem, onSetup, onRetryServices }: AgentChatProps) {
   const providerConfig = useAgentProvider();
   const nativeInference = providerConfig.kind === "hermes" || providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw";
   const nativeCatalog = useProviderCatalog("hermes", nativeInference);
@@ -318,6 +321,11 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     try { return window.localStorage.getItem(SPEECH_VOICE_STORAGE_KEY) || "af_heart"; } catch { return "af_heart"; }
   });
   const [speechNotice, setSpeechNotice] = useState("");
+  const [voiceLoadError, setVoiceLoadError] = useState("");
+  const [voiceSettings, setVoiceSettings] = useState(false);
+  const project = canvasContext?.project;
+  const [rules, setRules] = useState({ project: "", text: "" });
+  const instructions = project === rules.project ? rules.text : "";
   const [speechBusyMessageId, setSpeechBusyMessageId] = useState<string | null>(null);
   const [speechAudio, setSpeechAudio] = useState<{ messageId: string; voice: string; blob: Blob } | null>(null);
   const [playingSpeechMessageId, setPlayingSpeechMessageId] = useState<string | null>(null);
@@ -687,6 +695,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   }
 
   async function refreshSpeechVoices() {
+    setVoiceLoadError("");
     if (speechEngine === "browser") {
       if (!("speechSynthesis" in window)) {
         setSpeechNotice("Browser spoken replies are unavailable. Choose Speech service to use the configured server.");
@@ -706,7 +715,8 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       }
     } catch (error) {
       setSpeechVoices([]);
-      setSpeechNotice(error instanceof Error ? error.message : "Could not load speech voices");
+      setSpeechNotice("");
+      setVoiceLoadError(error instanceof Error ? error.message : "Could not load speech voices");
     }
   }
 
@@ -1007,6 +1017,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   }, [speechRepliesEnabled, selectedSpeechVoice, browserSpeechVoice]);
 
   useEffect(() => {
+    setVoiceLoadError("");
     if (speechEngine === "browser") {
       if (!("speechSynthesis" in window)) return;
       const update = () => setBrowserVoices(window.speechSynthesis.getVoices());
@@ -1023,7 +1034,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         setSelectedSpeechVoice(result.voices[0].id);
       }
     }).catch((error) => {
-      if (active) setSpeechNotice(error instanceof Error ? error.message : "Speech services are not configured.");
+      if (active) setVoiceLoadError(error instanceof Error ? error.message : "Speech services are not configured.");
     });
     return () => { active = false; };
   }, [speechEngine]);
@@ -1507,7 +1518,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     }));
     const chips = [...contextChips, ...parsedChips, ...attachmentChips];
     const text = cleanText || rawText;
-    const promptText = [canvasContextPrompt(canvasContext, activeSessionId), buildContextPrompt(chips), buildAttachmentPrompt(attachments), commandPrompt ?? text]
+    const promptText = [canvasContextPrompt(canvasContext, activeSessionId, instructions), buildContextPrompt(chips), buildAttachmentPrompt(attachments), commandPrompt ?? text]
       .filter(Boolean)
       .join("\n\n");
     const modelPromptText = `${promptText}\n\n${OPENUI_INSTRUCTIONS}`;
@@ -1716,6 +1727,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               Type <code>/</code> for commands or <code>@</code> to add context.
               {mobileChat ? " Paste or attach files for context." : " Open a tool in the canvas when you need more room."}
             </p>
+            {!mobileChat && !canvasContext && onSetup && <button className="canvas-trigger" type="button" onClick={onSetup}>Set up Workbench</button>}
           </div>
         ) : (
           messages.map((message, index) => {
@@ -1891,13 +1903,26 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         </div>
       )}
       <div className="agent-chat-input-row">
-        {canvasSyncError && <div className="document-error" role="alert">{canvasSyncError}</div>}
-        {canvasNotice && <div className="document-meta" role="status">Created {canvasNotice}. <button type="button" className="document-refresh" onClick={onOpenCanvasItem} disabled={mobileChat}>{mobileChat ? "Open Canvas on desktop" : "Open in Canvas"}</button></div>}
+        {(canvasSyncError || voiceLoadError) && <details className="service-issues">
+          <summary>Service issues · {[canvasSyncError && "Workspace", voiceLoadError && "Voices"].filter(Boolean).join(", ")} · Details</summary>
+          {canvasSyncError && <p>Check the companion service. Sync retries automatically. {canvasSyncError} <button className="btn secondary small" type="button" onClick={onRetryServices}>Retry configuration</button></p>}
+          {voiceLoadError && <p>{voiceLoadError} <button className="btn secondary small" type="button" onClick={() => void refreshSpeechVoices()}>Retry voices</button></p>}
+        </details>}
+        {canvasNoticeError && <div className="document-error" role="alert">{canvasNoticeError}</div>}
+        {canvasNotice && canvasNotice.length > 0 && <div role="status" style={{ maxHeight: "20vh", overflowY: "auto" }}>
+          {canvasNotice.length > 1 && <div className="document-meta">{canvasNotice.length} new Canvas items</div>}
+          {canvasNotice.map((item) => (
+            <div key={item.id} className="document-meta">
+              Created {item.title}. <button type="button" className="document-refresh" aria-label={`Open ${item.title} in Canvas`} onClick={() => onOpenCanvasItem?.(item.id)} disabled={mobileChat}>{mobileChat ? "Open Canvas on desktop" : "Open in Canvas"}</button>
+            </div>
+          ))}
+        </div>}
         {canvasContext && <div className="document-meta" role="status">
           Canvas context: {canvasContext.space}{canvasContext.detail ? ` · ${canvasContext.detail}` : ""}{canvasContext.dirty ? " · unsaved" : ""}
           {!canvasContext.detail && !canvasContext.documentId ? " · workspace name only" : ""}
           {canvasContext.documentId && " · editing uses Hermes Workbench tools"}
         </div>}
+        {project && <ProjectInstructions key={project} project={project} onChange={setRules} />}
         {steerMessage && <p className="agent-chat-steer-status" role="status">{steerMessage}</p>}
         {slashMenuOpen && (
           <div className="slash-menu" role="listbox" aria-label="Slash commands" ref={menuRef}>
@@ -2048,6 +2073,10 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               <Icon name={isRecordingSpeech ? "stop" : "microphone"} size={15} />
               <span>{isStartingSpeech ? "Starting…" : isRecordingSpeech ? "Stop" : "Talk"}</span>
             </button>
+            <button className="agent-chat-speech-mic" type="button" aria-expanded={voiceSettings} onClick={() => setVoiceSettings(!voiceSettings)}>
+              Voice settings{speechRepliesEnabled ? " · auto" : ""}
+            </button>
+            {voiceSettings && <>
             <label className="agent-chat-voice-select-label">
               <span>Speech</span>
               <select aria-label="Speech engine" value={speechEngine} disabled={isStartingSpeech || isRecordingSpeech || isTranscribingSpeech} onChange={(event) => {
@@ -2084,11 +2113,12 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             <button className="agent-chat-speech-refresh" type="button" title="Reload available voices" aria-label="Reload speech voices" onClick={() => void refreshSpeechVoices()}>
               <Icon name="refresh" size={14} />
             </button>
+            </>}
             {(playingSpeechMessageId || speechBusyMessageId) && <button className="agent-chat-speech-refresh" type="button" title="Stop spoken reply" aria-label="Stop spoken reply" onClick={stopSpeechOutput}><Icon name="stop" size={14} /></button>}
           </div>
           {speechEngine === "browser" && <div className="agent-chat-speech-notice">
             {browserRecognitionConstructor()
-              ? "Browser speech may use your browser vendor's online services. Review dictation before sending."
+              ? "Browser speech may use online services."
               : "Browser dictation is unavailable. Use your keyboard microphone or choose Speech service."}
           </div>}
           {!window.isSecureContext && <div className="agent-chat-speech-notice" role="status">Microphone access requires HTTPS or localhost.</div>}
@@ -2097,4 +2127,53 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       </div>
     </section>
   );
+}
+
+function ProjectInstructions({ project, onChange }: {
+  project: string;
+  onChange: (rules: { project: string; text: string }) => void;
+}) {
+  const key = `workbench.instructions:${project}`;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [saved, setSaved] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    try {
+      const text = localStorage.getItem(key) ?? "";
+      setSaved(text);
+      onChange({ project, text });
+    } catch {
+      onChange({ project, text: "" });
+      setError("Could not load project instructions.");
+    }
+  }, [key, project, onChange]);
+  return <>
+    <button className="document-refresh" type="button" onClick={() => dialog.current?.showModal()}>
+      Project instructions: {project}{saved && " · included"}
+    </button>
+    {error && <span role="alert">{error}</span>}
+    <dialog className="command-dialog" ref={dialog} aria-label="Project instructions" onClose={() => dialog.current?.querySelector("form")?.reset()}>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        const text = String(new FormData(event.currentTarget).get("rules") ?? "").trim();
+        try {
+          if (text) localStorage.setItem(key, text);
+          else localStorage.removeItem(key);
+          onChange({ project, text });
+          setSaved(text);
+          setError("");
+          dialog.current?.close();
+        } catch {
+          setError("Cannot save instructions. Check browser storage.");
+        }
+      }}>
+        <strong>Instructions for {project}</strong>
+        <p>Stored in this browser and sent to the selected model with this project's visible Canvas context. Leave blank to remove.</p>
+        <textarea name="rules" aria-label="Instructions" className="agent-chat-input" rows={5} maxLength={4000} defaultValue={saved} />
+        {error && <p role="alert">{error}</p>}
+        <button className="btn" type="submit">Save instructions</button>
+        <button className="btn secondary" type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+      </form>
+    </dialog>
+  </>;
 }
