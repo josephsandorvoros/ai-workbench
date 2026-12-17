@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { compatClient, type WorkspaceGitCommit, type WorkspaceGitOperation, type WorkspaceGitRepository, type WorkspaceGitStatus, type WorkspaceGitTag } from "../api/compatClient";
+import { compatClient, type GitHostConnection, type WorkspaceGitCommit, type WorkspaceGitOperation, type WorkspaceGitRepository, type WorkspaceGitStatus, type WorkspaceGitTag } from "../api/compatClient";
 import { Icon } from "./Icon";
 
 function isLikelySecretPath(path: string) {
@@ -12,10 +12,11 @@ function changedPaths(status: WorkspaceGitStatus) {
   return status.changes.flatMap((change) => [change.path, ...(change.related_path ? [change.related_path] : [])]);
 }
 
-export function SourceControlWorkbench({ active, initialPath, onOpenProjects }: {
+export function SourceControlWorkbench({ active, initialPath, onOpenProjects, onOpenGitCredentials }: {
   active: boolean;
   initialPath: string;
   onOpenProjects: () => void;
+  onOpenGitCredentials: () => void;
 }) {
   const [repositories, setRepositories] = useState<WorkspaceGitRepository[]>([]);
   const [repositoriesBusy, setRepositoriesBusy] = useState(false);
@@ -24,6 +25,7 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects }: 
   const [repositoryPath, setRepositoryPath] = useState("");
   const [status, setStatus] = useState<WorkspaceGitStatus | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [gitHosts, setGitHosts] = useState<GitHostConnection[]>([]);
   const [operationBusy, setOperationBusy] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [commitMessage, setCommitMessage] = useState("");
@@ -43,7 +45,30 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects }: 
   useEffect(() => {
     if (!active) return;
     void loadRepositories(initialPath);
+    void loadGitHosts();
   }, [active, initialPath]);
+
+  async function loadGitHosts() {
+    try {
+      setGitHosts((await compatClient.getGitHosts()).hosts);
+    } catch (error) {
+      setMessage(`Could not load Git accounts: ${error}`);
+    }
+  }
+
+  async function selectGitAccount(value: string) {
+    if (!status || value === "invalid") return;
+    setOperationBusy(true);
+    try {
+      const account = value === "default" ? null : value.slice("account:".length);
+      setStatus((await compatClient.setWorkspaceGitAccount(status.path, account)).status);
+      setMessage("Git account selection saved.");
+    } catch (error) {
+      setMessage(`Could not select Git account: ${error}`);
+    } finally {
+      setOperationBusy(false);
+    }
+  }
 
   async function loadStatus(path = repositoryPath.trim()): Promise<boolean> {
     if (!path) {
@@ -267,6 +292,7 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects }: 
           <p className="eyebrow">Repository workspace</p>
           <h2>Source Control</h2>
           <p>Review changes, choose what to commit, and sync with the remote.</p>
+          <button className="btn secondary small" type="button" onClick={onOpenGitCredentials}>Git credentials</button>
         </div>
         <div className="source-control-repository-form">
           <label htmlFor="source-control-repository">Git repository</label>
@@ -315,6 +341,23 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects }: 
               <span>{status.upstream || "No upstream configured"}</span>
               {status.upstream && <span>{status.ahead ?? 0} ahead · {status.behind ?? 0} behind</span>}
               <span>{status.remote_host ? `origin · ${status.remote_transport} · ${status.remote_host}` : "No supported origin remote"}</span>
+              {status.remote_host && <label className="source-control-account">
+                Account
+                <select
+                  aria-label="Git account for repository"
+                  value={status.credential_selection
+                    ? status.credential_selection.host === status.remote_host ? `account:${status.credential_selection.account}` : "invalid"
+                    : "default"}
+                  disabled={operationBusy || statusBusy}
+                  onFocus={() => void loadGitHosts()}
+                  onChange={(event) => void selectGitAccount(event.target.value)}
+                >
+                  <option value="default">Host default</option>
+                  {status.credential_selection && status.credential_selection.host !== status.remote_host && <option value="invalid">Origin changed — select an account</option>}
+                  {gitHosts.filter((host) => host.host === status.remote_host).map((host) =>
+                    <option key={host.account} value={`account:${host.account}`}>{host.account || "Original account"}{host.is_default ? " (host default)" : ""}</option>)}
+                </select>
+              </label>}
             </div>
             <div className="source-control-sync-actions">
               <label className="source-control-branch-picker">

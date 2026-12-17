@@ -530,7 +530,7 @@ class JobEngineTests(unittest.TestCase):
         self._git(worktree, "commit", "-m", "add project note")
         self.docker.finish(self._running_cid(), text="completed project change")
         self.settle(engine)
-        engine.git_credentials = lambda host: {
+        engine.git_credentials = lambda host, **kwargs: {
             "host": host, "provider": "github", "username": "x-access-token", "token": "test-secret",
         }
         return job, repo

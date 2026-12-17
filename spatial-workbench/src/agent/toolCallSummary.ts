@@ -21,6 +21,7 @@ const READ_ONLY_TOOLS = new Set([
   "read_code_file",
   "read_canvas_document",
   "git_status",
+  "git_accounts",
   "search_wiki",
   "read_wiki_file",
 ]);

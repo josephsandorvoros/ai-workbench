@@ -23,7 +23,17 @@ async function fixture(t, query = "", options = {}) {
     assert.deepEqual(errors, []);
   });
   page.setDefaultTimeout(6000);
-  const state = { documents: [], fullReads: 0, offline: false };
+  const state = { documents: [], fullReads: 0, offline: false, gitHosts: [], savedGitHost: null, gitSelection: null };
+  const gitStatus = () => ({
+    path: "projects/demo", branch: "main", branches: ["main"], upstream: "origin/main",
+    ahead: 0, behind: 0, remote_host: "github.com", remote_transport: "https",
+    credential_selection: state.gitSelection,
+    clean: false, author_name: "", author_email: "",
+    changes: Array.from({ length: 80 }, (_, i) => ({
+      path: `src/file-${i}.ts`, status: " M", related_path: null,
+      conflicted: false, staged: false, unstaged: true,
+    })),
+  });
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -52,6 +62,31 @@ async function fixture(t, query = "", options = {}) {
         return reply({ path: "", items: [{ name: "result.png", path: "projects/demo/result.png", is_dir: false }] });
       case "/api/workspace/status":
         return reply({ path: url.searchParams.get("path"), size_bytes: 100, modified_ts: 1 });
+      case "/api/git/hosts": {
+        if (request.method() === "POST") {
+          const body = request.postDataJSON();
+          state.savedGitHost = body;
+          const previous = state.gitHosts.find((host) => host.host === body.host && host.account === body.account);
+          if (body.set_default) state.gitHosts.forEach((host) => { if (host.host === body.host) host.is_default = false; });
+          state.gitHosts = [...state.gitHosts.filter((host) => host !== previous), {
+            host: body.host, provider: body.provider, account: body.account, username: body.username,
+            auth_method: body.auth_method, is_default: body.set_default || previous?.is_default || !state.gitHosts.some((host) => host.host === body.host),
+            token_set: Boolean(body.token) || previous?.token_set || false, ssh_key_set: false, ssh_public_key: "", known_hosts_set: false,
+          }];
+        }
+        return reply({ hosts: state.gitHosts });
+      }
+      case "/api/workspace/git/repositories":
+        return reply({ repositories: [{ path: "projects/demo", branch: "main" }] });
+      case "/api/workspace/git/status":
+        return reply({ status: gitStatus() });
+      case "/api/workspace/git/credential": {
+        const { account } = request.postDataJSON();
+        state.gitSelection = account === null ? null : { host: "github.com", account };
+        return reply({ status: gitStatus() });
+      }
+      case "/api/workspace/git/history": return reply({ commits: [] });
+      case "/api/workspace/git/tags": return reply({ tags: [] });
       case "/api/workspace/download":
         return route.fulfill({ path: "public/apple-touch-icon.png", contentType: "image/png" });
       case "/api/config": return reply({ workspace_root: "/demo" });
@@ -64,6 +99,92 @@ async function fixture(t, query = "", options = {}) {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+test("source control keeps sections separate and opens Git credentials directly", async (t) => {
+  const { page, state } = await fixture(t, "?tab=source-control", { viewport: { width: 1600, height: 800 } });
+  await page.getByLabel("Git repository").selectOption("projects/demo");
+  await page.locator(".source-control-change-list li").last().waitFor();
+  const geometry = await page.evaluate(() => {
+    const changes = document.querySelector(".source-control-changes").getBoundingClientRect();
+    const commit = document.querySelector(".source-control-commit").getBoundingClientRect();
+    const history = document.querySelector(".source-control-history").getBoundingClientRect();
+    const list = document.querySelector(".source-control-change-list");
+    return { top: history.top, changesBottom: changes.bottom, commitBottom: commit.bottom,
+      scrollHeight: list.scrollHeight, clientHeight: list.clientHeight };
+  });
+  assert.ok(geometry.top >= Math.max(geometry.changesBottom, geometry.commitBottom));
+  assert.ok(geometry.scrollHeight > geometry.clientHeight);
+  await button(page, "Git credentials").click();
+  const dialog = page.getByRole("dialog", { name: "Git host credentials" });
+  await dialog.waitFor();
+  assert.match(page.url(), /tab=source-control/);
+  assert.ok((await dialog.boundingBox()).width >= 600);
+  await dialog.getByLabel("Host", { exact: true }).fill("github.com");
+  await dialog.getByLabel("Access token", { exact: true }).fill("test-token");
+  await dialog.getByRole("button", { name: "Save Git host" }).click();
+  await dialog.getByText("Git host saved.").waitFor();
+  assert.equal(state.savedGitHost.token, "test-token");
+  assert.equal(await dialog.getByLabel("Access token", { exact: true }).inputValue(), "");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await button(page, "Git credentials").click();
+  await dialog.getByText("github.com", { exact: false }).first().waitFor();
+  await dialog.getByRole("button", { name: "Edit" }).click();
+  assert.equal(await dialog.getByLabel("Host", { exact: true }).inputValue(), "github.com");
+  await dialog.getByLabel("Access token", { exact: true }).fill("unsaved-token");
+  await dialog.getByRole("button", { name: "Close Git credentials" }).click();
+  await button(page, "Git credentials").click();
+  assert.equal(await dialog.getByLabel("Access token", { exact: true }).inputValue(), "");
+  await page.setViewportSize({ width: 375, height: 667 });
+  const mobile = await dialog.boundingBox();
+  assert.ok(mobile.width <= 375 && mobile.width >= 300);
+  assert.ok(mobile.height <= 667);
+  await dialog.getByLabel("Authentication").selectOption("ssh");
+  await dialog.getByLabel("Verified known_hosts entry").scrollIntoViewIfNeeded();
+  assert.equal(await dialog.getByLabel("Verified known_hosts entry").isVisible(), true);
+});
+
+test("project toolbar stays compact and opens credentials without leaving Projects", async (t) => {
+  const { page } = await fixture(t, "?tab=project", { viewport: { width: 1100, height: 750 } });
+  const toolbar = page.locator(".project-browser-toolbar");
+  await toolbar.waitFor();
+  const columns = await toolbar.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+  assert.equal(columns, 2);
+  assert.ok((await page.getByRole("tree", { name: "Files and folders" }).boundingBox()).height >= 80);
+  await toolbar.getByRole("button", { name: "Git credentials" }).click();
+  await page.getByRole("dialog", { name: "Git host credentials" }).waitFor();
+  assert.match(page.url(), /tab=project/);
+});
+
+test("multiple Git accounts can be saved and selected per repository", async (t) => {
+  const { page, state } = await fixture(t, "?tab=source-control", { viewport: { width: 1600, height: 900 } });
+  await page.getByLabel("Git repository").selectOption("projects/demo");
+  await button(page, "Git credentials").click();
+  const dialog = page.getByRole("dialog", { name: "Git host credentials" });
+  for (const account of ["personal", "work"]) {
+    await dialog.getByLabel("Host", { exact: true }).fill("github.com");
+    await dialog.getByLabel("Account name").fill(account);
+    await dialog.getByLabel("Access token", { exact: true }).fill(`${account}-token`);
+    await dialog.getByRole("button", { name: "Save Git host" }).click();
+    await dialog.getByText("Git host saved.").waitFor();
+  }
+  assert.equal(state.gitHosts.length, 2);
+  await dialog.locator(".project-git-host").filter({ hasText: "work" }).getByRole("button", { name: "Edit" }).click();
+  await dialog.getByLabel("Use as the default account for this host").check();
+  await dialog.getByRole("button", { name: "Save Git host" }).click();
+  await dialog.getByText("Git host saved.").waitFor();
+  assert.equal(state.gitHosts.find((host) => host.account === "work").is_default, true);
+  await dialog.getByRole("button", { name: "Close Git credentials" }).click();
+  const picker = page.getByLabel("Git account for repository");
+  await picker.focus();
+  await picker.getByRole("option", { name: "work (host default)" }).waitFor({ state: "attached" });
+  await picker.selectOption("account:work");
+  await page.getByText("Git account selection saved.").waitFor();
+  assert.deepEqual(state.gitSelection, { host: "github.com", account: "work" });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.getByLabel("Git repository").selectOption("projects/demo");
+  assert.equal(await page.getByLabel("Git account for repository").inputValue(), "account:work");
+});
+
 test("workspace links, Back, Forward, reload and pinned commands", async (t) => {
   const { page } = await fixture(t, "?tab=settings&keep=1#here");
   await button(page, "Documents").click();

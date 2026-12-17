@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { fileProject, type ActiveCanvasContext } from "../agent/activeCanvasContext";
 import { CANVAS_PROJECT_FILE_LINKED_EVENT } from "../agent/chatSessions";
 import { updateAgentProvider, useAgentProvider } from "../agent/agentStore";
-import { compatClient, type AppPreviewSession, type CapabilityState, type GitHostConnection, type GitProvider, type WorkspaceEntry, type WorkspaceGitPreview } from "../api/compatClient";
+import { compatClient, type AppPreviewSession, type CapabilityState, type WorkspaceEntry, type WorkspaceGitPreview } from "../api/compatClient";
 import { formatWorkspaceJson, workspaceFileKind, WORKSPACE_PREVIEW_MAX_BYTES } from "../agent/workspacePreview";
 import { DEFAULT_HTML_ARTIFACT } from "../agent/htmlArtifact";
 import { prepareAttachment } from "../agent/attachments";
@@ -69,13 +69,14 @@ function statusToCapability(status: WorkspaceStatus): CapabilityState {
   return status;
 }
 
-export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, browseRequest, chatId, onOpenSourceControl, onContextChange }: {
+export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, browseRequest, chatId, onOpenSourceControl, onOpenGitCredentials, onContextChange }: {
   focusPath?: string;
   focusRequest?: number;
   openFileRequest?: { path: string; request: number } | null;
   browseRequest: number;
   chatId: string | null;
   onOpenSourceControl: (path: string) => void;
+  onOpenGitCredentials: () => void;
   onContextChange?: (context: ActiveCanvasContext) => void;
 }) {
   const agentProvider = useAgentProvider();
@@ -106,16 +107,6 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
   const [gitClonePath, setGitClonePath] = useState("projects/new-repository");
   const [gitCloneBusy, setGitCloneBusy] = useState(false);
   const [gitCloneMessage, setGitCloneMessage] = useState("");
-  const [gitHosts, setGitHosts] = useState<GitHostConnection[]>([]);
-  const [gitHostName, setGitHostName] = useState("");
-  const [gitHostProvider, setGitHostProvider] = useState<GitProvider>("github");
-  const [gitAuthMethod, setGitAuthMethod] = useState<"pat" | "ssh">("pat");
-  const [gitHostUsername, setGitHostUsername] = useState("");
-  const [gitHostToken, setGitHostToken] = useState("");
-  const [gitSshPrivateKey, setGitSshPrivateKey] = useState("");
-  const [gitSshKnownHosts, setGitSshKnownHosts] = useState("");
-  const [gitHostBusy, setGitHostBusy] = useState(false);
-  const [gitHostMessage, setGitHostMessage] = useState("");
   const [gitSetupPath, setGitSetupPath] = useState("");
   const [gitBranch, setGitBranch] = useState("main");
   const [gitPreview, setGitPreview] = useState<WorkspaceGitPreview | null>(null);
@@ -469,19 +460,6 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
     }
   }
 
-  async function openGitClonePanel() {
-    const opening = !gitCloneOpen;
-    setGitCloneOpen(opening);
-    if (!opening) return;
-    setGitCloneMessage("");
-    try {
-      const result = await compatClient.getGitHosts();
-      setGitHosts(result.hosts);
-    } catch (error) {
-      setGitHostMessage(`Could not load Git hosts: ${error}`);
-    }
-  }
-
   async function cloneGitRepository(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setGitCloneBusy(true);
@@ -495,71 +473,6 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
       setGitCloneMessage(`Clone failed: ${error}`);
     } finally {
       setGitCloneBusy(false);
-    }
-  }
-
-  async function saveGitHost(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setGitHostBusy(true);
-    setGitHostMessage("");
-    try {
-      const result = await compatClient.saveGitHost(
-        gitHostName.trim(), gitHostProvider, gitHostUsername.trim(), gitAuthMethod,
-        gitHostToken, gitSshPrivateKey, gitSshKnownHosts,
-      );
-      setGitHosts(result.hosts);
-      setGitHostName("");
-      setGitHostUsername("");
-      setGitHostToken("");
-      setGitSshPrivateKey("");
-      setGitSshKnownHosts("");
-      setGitHostMessage(gitAuthMethod === "ssh" ? "SSH key saved. The private key stays on the server." : "Git host saved. The token stays on the server.");
-    } catch (error) {
-      setGitHostMessage(`Could not save Git host: ${error}`);
-    } finally {
-      setGitHostBusy(false);
-    }
-  }
-
-  async function clearGitHostToken(host: GitHostConnection) {
-    if (!window.confirm(`Clear the saved access token for ${host.host}?`)) return;
-    setGitHostBusy(true);
-    try {
-      const result = await compatClient.clearGitHostToken(host.host, host.provider, host.username);
-      setGitHosts(result.hosts);
-      setGitHostMessage(`Access token cleared for ${host.host}.`);
-    } catch (error) {
-      setGitHostMessage(`Could not clear Git token: ${error}`);
-    } finally {
-      setGitHostBusy(false);
-    }
-  }
-
-  async function clearGitHostSSHKey(host: GitHostConnection) {
-    if (!window.confirm(`Clear the saved SSH key for ${host.host}?`)) return;
-    setGitHostBusy(true);
-    try {
-      const result = await compatClient.clearGitHostSSHKey(host.host, host.provider, host.username);
-      setGitHosts(result.hosts);
-      setGitHostMessage(`SSH key cleared for ${host.host}.`);
-    } catch (error) {
-      setGitHostMessage(`Could not clear SSH key: ${error}`);
-    } finally {
-      setGitHostBusy(false);
-    }
-  }
-
-  async function deleteGitHost(host: GitHostConnection) {
-    if (!window.confirm(`Remove ${host.host} and its saved access token?`)) return;
-    setGitHostBusy(true);
-    try {
-      await compatClient.deleteGitHost(host.host);
-      setGitHosts((current) => current.filter((entry) => entry.host !== host.host));
-      setGitHostMessage(`Removed ${host.host}.`);
-    } catch (error) {
-      setGitHostMessage(`Could not remove Git host: ${error}`);
-    } finally {
-      setGitHostBusy(false);
     }
   }
 
@@ -1100,7 +1013,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
             <button className="btn secondary small" type="button" onClick={() => onOpenSourceControl(currentPath)}>
               <Icon name="branch" size={14} /> Source Control
             </button>
-            <button className="btn secondary small" type="button" onClick={() => void openGitClonePanel()}>Clone Git repo</button>
+            <button className="btn secondary small" type="button" onClick={() => setGitCloneOpen(!gitCloneOpen)}>Clone Git repo</button>
+            <button className="btn secondary small" type="button" onClick={onOpenGitCredentials}>Git credentials</button>
             <button className="btn secondary small" type="button" onClick={() => {
               setGitSetupOpen(!gitSetupOpen);
               setGitSetupPath(currentPath);
@@ -1152,32 +1066,6 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
               <div className="project-git-actions"><button className="btn primary small" type="submit" disabled={gitCloneBusy}>{gitCloneBusy ? "Cloning..." : "Clone repository"}</button><button className="btn secondary small" type="button" onClick={() => setGitCloneOpen(false)}>Close</button></div>
             </form>
             {gitCloneMessage && <p className={gitCloneMessage.startsWith("Clone failed") ? "jobs-error" : "project-git-success"} role="status">{gitCloneMessage}</p>}
-            <details>
-              <summary>Git host credentials</summary>
-              <p className="muted">Public HTTPS repositories need no credential. PATs and SSH private keys stay on the server and are never shown again. SSH requires a verified known_hosts entry.</p>
-              <form onSubmit={(event) => void saveGitHost(event)}>
-                <label>Host<input value={gitHostName} onChange={(event) => setGitHostName(event.target.value)} placeholder="github.com or forgejo.example" required /></label>
-                <label>Provider<select value={gitHostProvider} onChange={(event) => setGitHostProvider(event.target.value as GitProvider)}><option value="github">GitHub</option><option value="gitlab">GitLab</option><option value="forgejo">Forgejo</option></select></label>
-                {gitHostProvider === "forgejo" && <label>Username<input value={gitHostUsername} onChange={(event) => setGitHostUsername(event.target.value)} required /></label>}
-                <label>Authentication<select value={gitAuthMethod} onChange={(event) => setGitAuthMethod(event.target.value as "pat" | "ssh")}><option value="pat">Personal access token</option><option value="ssh">SSH key</option></select></label>
-                {gitAuthMethod === "pat" ? <label>Access token<input type="password" autoComplete="new-password" value={gitHostToken} onChange={(event) => setGitHostToken(event.target.value)} placeholder="Enter to save or rotate; blank keeps the saved token" /></label> : <>
-                  <label>Unencrypted SSH private key<textarea rows={5} autoComplete="off" spellCheck={false} value={gitSshPrivateKey} onChange={(event) => setGitSshPrivateKey(event.target.value)} placeholder="Paste an unencrypted OpenSSH private key; blank keeps the saved key" /></label>
-                  <label>Verified known_hosts entry<textarea rows={3} autoComplete="off" spellCheck={false} value={gitSshKnownHosts} onChange={(event) => setGitSshKnownHosts(event.target.value)} placeholder="Paste the host's verified known_hosts line" /></label>
-                </>}
-                <button className="btn primary small" type="submit" disabled={gitHostBusy || !gitHostName.trim()}>{gitHostBusy ? "Saving..." : "Save Git host"}</button>
-              </form>
-              {gitHosts.map((host) => <div className="project-git-host" key={host.host}>
-                <span><strong>{host.host}</strong> · {host.provider} · {host.token_set ? "PAT saved" : "no PAT"} · {host.ssh_key_set ? "SSH key saved" : "no SSH key"}</span>
-                {host.ssh_public_key && <div className="project-git-public-key"><textarea rows={2} readOnly aria-label={`Public SSH key for ${host.host}`} value={host.ssh_public_key} /><button className="btn secondary small" type="button" onClick={() => void navigator.clipboard.writeText(host.ssh_public_key)}>Copy public key</button></div>}
-                <div className="project-git-actions">
-                  {host.token_set && <button className="btn secondary small" type="button" disabled={gitHostBusy} onClick={() => void clearGitHostToken(host)}>Clear token</button>}
-                  {host.ssh_key_set && <button className="btn secondary small" type="button" disabled={gitHostBusy} onClick={() => void clearGitHostSSHKey(host)}>Clear SSH key</button>}
-                  <button className="btn secondary small" type="button" disabled={gitHostBusy} onClick={() => { setGitHostName(host.host); setGitHostProvider(host.provider); setGitHostUsername(host.username); setGitAuthMethod(host.ssh_key_set ? "ssh" : "pat"); setGitHostToken(""); setGitSshPrivateKey(""); setGitSshKnownHosts(""); }}>Edit</button>
-                  <button className="btn danger small" type="button" disabled={gitHostBusy} onClick={() => void deleteGitHost(host)}>Remove</button>
-                </div>
-              </div>)}
-              {gitHostMessage && <p className={gitHostMessage.startsWith("Could not") ? "jobs-error" : "project-git-success"} role="status">{gitHostMessage}</p>}
-            </details>
           </div>}
           <div ref={fileTree} className="project-tree" role="tree" aria-label="Files and folders">
             {entries.length === 0 ? (

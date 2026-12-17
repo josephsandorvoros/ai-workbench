@@ -3017,15 +3017,14 @@ h3 {
 }
 
 .project-browser {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-md);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  align-content: start;
   min-height: 0;
 }
 
-.project-browser-toolbar { display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); min-width: 0; }
-.project-browser-toolbar > .btn { justify-content: center; min-width: 0; white-space: normal; }
+.project-browser-toolbar { display: grid; flex: 0 0 auto; gap: var(--space-xs); grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; }
+.project-browser-toolbar > .btn { justify-content: center; min-width: 0; padding-inline: var(--space-xs); white-space: normal; }
 .app-preview-setup { background: var(--terminal-bg); border: 1px solid var(--color-border); border-radius: var(--border-radius-sm); display: grid; flex: 0 0 auto; gap: var(--space-sm); max-height: 38vh; overflow: auto; padding: var(--space-md); }
 .app-preview-heading strong { color: var(--color-text-primary); font-size: var(--font-size-sm); }
 .app-preview-heading p,
@@ -3048,6 +3047,25 @@ h3 {
 .project-create-folder > div { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .project-create-folder input { background: var(--terminal-bg); border: 1px solid var(--color-border-strong); border-radius: var(--border-radius-sm); color: var(--color-text-primary); flex: 1 1 100px; font: inherit; min-width: 0; padding: var(--space-xs) var(--space-sm); }
 .project-git-setup { border-top: 1px solid var(--color-border); display: grid; gap: var(--space-sm); min-width: 0; padding-top: var(--space-sm); }
+.git-credentials-dialog { background: var(--color-bg-tertiary); border: 1px solid var(--color-border-strong); border-radius: var(--border-radius-lg); box-shadow: var(--shadow-md); color: var(--color-text-primary); max-height: min(85dvh, 900px); max-width: none; padding: 0; width: min(680px, calc(100vw - 32px)); }
+.git-credentials-dialog::backdrop { background: var(--color-surface-overlay); }
+.git-credentials-header { align-items: start; background: var(--color-bg-tertiary); border-bottom: 1px solid var(--color-border); display: flex; gap: var(--space-md); justify-content: space-between; padding: var(--space-lg); position: sticky; top: 0; z-index: 1; }
+.git-credentials-header h2 { font-size: var(--font-size-lg); margin: 0; }
+.git-credentials-header p { color: var(--color-text-muted); font-size: var(--font-size-xs); margin: var(--space-xs) 0 0; }
+.git-credentials-content { display: grid; gap: var(--space-lg); padding: var(--space-lg); }
+.git-credentials-notice { background: var(--color-accent-soft-12); border-left: 3px solid var(--color-accent-soft); color: var(--color-text-secondary); font-size: var(--font-size-xs); margin: 0; padding: var(--space-sm) var(--space-md); }
+.git-credentials-form { border: 0; gap: var(--space-sm); padding: 0; }
+.git-credentials-form form { gap: var(--space-md); }
+.project-git-setup .git-credentials-default { align-items: center; display: flex; gap: var(--space-xs); }
+.git-credentials-fields { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.git-credentials-form h3, .git-credentials-hosts h3 { font-size: var(--font-size-sm); margin: 0; }
+.git-credentials-hosts { display: grid; gap: var(--space-sm); min-width: 0; }
+.git-credentials-hosts > p { font-size: var(--font-size-xs); margin: 0; }
+.git-credentials-hosts textarea { background: var(--terminal-bg); border: 1px solid var(--color-border-strong); border-radius: var(--border-radius-sm); color: var(--color-text-primary); padding: var(--space-sm); }
+@media (max-width: 480px) {
+  .git-credentials-fields { grid-template-columns: minmax(0, 1fr); }
+  .git-credentials-header, .git-credentials-content { padding: var(--space-md); }
+}
 .project-git-setup form { display: grid; gap: var(--space-xs); }
 .project-git-setup label { color: var(--color-text-secondary); display: grid; font-size: var(--font-size-xs); gap: var(--space-3xs); }
 .project-git-setup input:not([type="checkbox"]),
@@ -3082,7 +3100,7 @@ h3 {
 .source-control-workbench {
   background: var(--color-bg-tertiary);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
   height: 100%;
   min-height: 0;
   overflow: auto;
@@ -3122,7 +3140,7 @@ h3 {
 .source-control-author input:focus,
 .source-control-commit textarea:focus { border-color: var(--color-accent-soft); outline: 2px solid var(--color-accent-soft-20); }
 
-.source-control-body { display: grid; gap: var(--space-md); grid-template-rows: auto minmax(0, 1fr); min-height: 0; padding-top: var(--space-md); }
+.source-control-body { align-content: start; display: grid; gap: var(--space-md); min-height: 0; padding-top: var(--space-md); }
 .source-control-repo-summary,
 .source-control-changes,
 .source-control-commit {
@@ -3135,8 +3153,10 @@ h3 {
 .source-control-branch strong { color: var(--color-text-primary); font-family: var(--font-family-mono); }
 .source-control-branch > span { color: var(--color-text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .source-control-sync { color: var(--color-text-muted); display: flex; flex-wrap: wrap; font-size: var(--font-size-xs); gap: var(--space-xs) var(--space-md); }
+.source-control-account { align-items: center; display: flex; gap: var(--space-xs); }
+.source-control-account select { background: var(--color-bg-primary); border: 1px solid var(--color-border-strong); border-radius: var(--border-radius-sm); color: var(--color-text-primary); font: inherit; max-width: 180px; padding: var(--space-3xs); }
 .source-control-sync-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); min-width: 0; }
-.source-control-content { display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr); grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.source-control-content { align-content: start; display: grid; gap: var(--space-md); grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr); min-height: 0; }
 .source-control-changes,
 .source-control-commit { align-content: start; display: grid; gap: var(--space-md); min-width: 0; padding: var(--space-md); }
 .source-control-changes { display: flex; flex-direction: column; min-height: 260px; overflow: hidden; }
@@ -3182,7 +3202,7 @@ h3 {
 .source-control-section-heading span { color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .source-control-text-button { background: transparent; border: 0; color: var(--color-text-secondary); cursor: pointer; font: inherit; font-size: var(--font-size-xs); margin-left: var(--space-sm); padding: var(--space-3xs); }
 .source-control-text-button:hover { color: var(--color-text-primary); text-decoration: underline; }
-.source-control-change-list { list-style: none; margin: 0; min-height: 0; overflow: auto; padding: 0; }
+.source-control-change-list { list-style: none; margin: 0; max-height: 40vh; min-height: 0; overflow: auto; padding: 0; }
 .source-control-change-list li { border-top: 1px solid var(--color-border); }
 .source-control-change-list label { align-items: center; cursor: pointer; display: grid; gap: var(--space-sm); grid-template-columns: auto auto minmax(0, 1fr) auto; min-height: 42px; padding: var(--space-xs); }
 .source-control-change-list label:hover { background: var(--color-tint-white-02); }
@@ -3218,6 +3238,7 @@ h3 {
 }
 
 .project-tree {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: var(--space-3xs) 0;
@@ -3902,7 +3923,6 @@ h3 {
   }
 
   .project-browser {
-    grid-template-rows: auto auto auto minmax(120px, 1fr);
     overflow-y: auto;
   }
 

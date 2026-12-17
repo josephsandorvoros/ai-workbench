@@ -186,7 +186,10 @@ export type GitProvider = "github" | "gitlab" | "forgejo";
 export interface GitHostConnection {
   host: string;
   provider: GitProvider;
+  account: string;
+  is_default: boolean;
   username: string;
+  auth_method: "pat" | "ssh";
   token_set: boolean;
   ssh_key_set: boolean;
   ssh_public_key: string;
@@ -218,6 +221,7 @@ export interface WorkspaceGitStatus {
   behind: number | null;
   remote_host: string;
   remote_transport: "https" | "ssh" | "";
+  credential_selection?: { host: string; account: string } | null;
   changes: WorkspaceGitChange[];
   clean: boolean;
   author_name: string;
@@ -364,10 +368,10 @@ async function getJson<T>(path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+async function postJson<T>(path: string, body: unknown, terminalToken = ""): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(terminalToken ? { "X-Terminal-Token": terminalToken } : {}) },
     body: JSON.stringify(body),
   });
   const raw = await response.text();
@@ -487,24 +491,28 @@ export const compatClient = {
       path, branch, inventory_hash: inventoryHash, confirm_existing: confirmExisting,
     }),
   getGitHosts: () => getJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts"),
-  saveGitHost: (host: string, provider: GitProvider, username: string, authMethod: "pat" | "ssh", token: string, sshPrivateKey: string, knownHosts: string) =>
+  requestGitHostApi: (body: Record<string, unknown>, terminalToken: string) =>
+    postJson<{ ok: boolean; response: { status: number; headers: Record<string, string>; body?: string; body_base64?: string } }>("/api/git/request", body, terminalToken),
+  saveGitHost: (host: string, provider: GitProvider, username: string, authMethod: "pat" | "ssh", token: string, sshPrivateKey: string, knownHosts: string, account = "", setDefault = false) =>
     postJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts", {
-      host, provider, username, auth_method: authMethod,
+      host, provider, username, auth_method: authMethod, account, set_default: setDefault,
       ...(token ? { token } : {}),
       ...(sshPrivateKey.trim() ? { ssh_private_key: sshPrivateKey } : {}),
       ...(knownHosts.trim() ? { known_hosts: knownHosts } : {}),
     }),
-  clearGitHostToken: (host: string, provider: GitProvider, username: string) =>
-    postJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts", { host, provider, username, clear_token: true }),
-  clearGitHostSSHKey: (host: string, provider: GitProvider, username: string) =>
-    postJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts", { host, provider, username, clear_ssh_key: true }),
-  deleteGitHost: (host: string) => postJson<{ ok: boolean; deleted: string }>("/api/git/hosts/delete", { host }),
+  clearGitHostToken: (host: GitHostConnection) =>
+    postJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts", { host: host.host, provider: host.provider, username: host.username, account: host.account, auth_method: host.auth_method, clear_token: true }),
+  clearGitHostSSHKey: (host: GitHostConnection) =>
+    postJson<{ ok: boolean; hosts: GitHostConnection[] }>("/api/git/hosts", { host: host.host, provider: host.provider, username: host.username, account: host.account, auth_method: "pat", clear_ssh_key: true }),
+  deleteGitHost: (host: GitHostConnection) => postJson<{ ok: boolean; deleted: string }>("/api/git/hosts/delete", { host: host.host, account: host.account }),
   cloneWorkspaceGit: (url: string, destination: string) =>
     postJson<{ ok: boolean } & WorkspaceGitClone>("/api/workspace/git/clone", { url, destination }),
   getWorkspaceGitRepositories: () =>
     getJson<{ ok: boolean; repositories: WorkspaceGitRepository[] }>("/api/workspace/git/repositories"),
   getWorkspaceGitStatus: (path: string) =>
     getJson<{ ok: boolean; status: WorkspaceGitStatus }>(withQuery("/api/workspace/git/status", { path })),
+  setWorkspaceGitAccount: (path: string, account: string | null) =>
+    postJson<{ ok: boolean; status: WorkspaceGitStatus }>("/api/workspace/git/credential", { path, account }),
   getWorkspaceGitHistory: (path: string, limit = 30) =>
     getJson<{ ok: boolean; path: string; commits: WorkspaceGitCommit[] }>(withQuery("/api/workspace/git/history", { path, limit })),
   getWorkspaceGitTags: (path: string) =>

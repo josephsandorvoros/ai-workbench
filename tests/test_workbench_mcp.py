@@ -50,6 +50,19 @@ workbench_mcp = load_workbench_mcp()
 
 
 class WorkbenchMcpPreviewTests(unittest.TestCase):
+    def test_git_host_tools_forward_requests_and_surface_api_errors(self):
+        self.assertIn("git_host_api", {tool.name for tool in workbench_mcp.TOOLS})
+        with patch.object(workbench_mcp, "api_get", return_value={"hosts": [{"host": "github.com", "account": "work"}]}):
+            ok, output = workbench_mcp._git_accounts({})
+            self.assertTrue(ok)
+            self.assertIn("work", output)
+        args = {"host": "github.com", "account": "work", "method": "POST", "path": "/repos/a/b/issues", "confirm": True}
+        with patch.object(workbench_mcp, "api_post", return_value={"response": {"status": 403, "body": "denied"}}) as post:
+            ok, output = workbench_mcp._git_host_api(args)
+            self.assertFalse(ok)
+            self.assertIn("denied", output)
+            post.assert_called_once_with("/api/git/request", args)
+
     def test_create_canvas_diagram_validates_and_forwards_kind_and_placement(self):
         args = {"chat_id": "chat-1", "title": "Flow", "kind": "mermaid", "content": "flowchart LR\n A-->B", "placement": "inherit"}
         with patch.object(workbench_mcp, "api_post", return_value={"document": {"id": "abc", "title": "Flow"}}) as post:

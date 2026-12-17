@@ -1862,12 +1862,29 @@ class DashboardState:
         return {"ok": True, "set": bool(value)}
 
     @staticmethod
-    def _git_secret_name(host):
-        return "git:" + hashlib.sha256(host.encode("utf-8")).hexdigest()
+    def _git_secret_name(host, account=""):
+        key = f"{host}\0{account}" if account else host
+        return "git:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def _git_ssh_secret_name(host):
-        return "git-ssh:" + hashlib.sha256(host.encode("utf-8")).hexdigest()
+    def _git_ssh_secret_name(host, account=""):
+        key = f"{host}\0{account}" if account else host
+        return "git-ssh:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _git_account(value):
+        if value is None:
+            return ""
+        if not isinstance(value, str) or len(value) > 100 or any(ord(char) < 32 for char in value):
+            raise ValueError("Git account name is invalid")
+        return value.strip()
+
+    @staticmethod
+    def _git_host_entry(entries, host, account=None):
+        matches = [item for item in entries if isinstance(item, dict) and item.get("host") == host]
+        if account is not None:
+            return next((item for item in matches if item.get("account", "") == account), None)
+        return next((item for item in matches if item.get("is_default") is True), matches[0] if matches else None)
 
     def get_git_hosts(self):
         with self.workbench_state_lock:
@@ -1875,6 +1892,7 @@ class DashboardState:
             secrets = data.get("secrets") or {}
             entries = data.get("git_hosts") or []
             hosts = []
+            defaults = {}
             for entry in entries:
                 if not isinstance(entry, dict):
                     continue
@@ -1882,19 +1900,24 @@ class DashboardState:
                     host, provider = git_remote.validate_host_provider(entry.get("host"), entry.get("provider"))
                 except ValueError:
                     continue
+                account = self._git_account(entry.get("account"))
+                if host not in defaults:
+                    defaults[host] = self._git_host_entry(entries, host)
                 hosts.append({"host": host, "provider": provider,
+                              "account": account, "is_default": entry is defaults[host],
                               "username": str(entry.get("username") or ""),
                               "auth_method": entry.get("auth_method") if entry.get("auth_method") in {"pat", "ssh"} else "pat",
-                              "token_set": bool(secrets.get(self._git_secret_name(host))),
-                              "ssh_key_set": bool(secrets.get(self._git_ssh_secret_name(host))),
+                              "token_set": bool(secrets.get(self._git_secret_name(host, account))),
+                              "ssh_key_set": bool(secrets.get(self._git_ssh_secret_name(host, account))),
                               "ssh_public_key": str(entry.get("ssh_public_key") or ""),
                               "known_hosts_set": bool(entry.get("known_hosts"))})
-        return {"ok": True, "hosts": sorted(hosts, key=lambda item: item["host"])}
+        return {"ok": True, "hosts": sorted(hosts, key=lambda item: (item["host"], item["account"]))}
 
     def save_git_host(self, patch):
         if not isinstance(patch, dict):
             raise ValueError("Git host settings must be an object")
         host, provider = git_remote.validate_host_provider(patch.get("host"), patch.get("provider"))
+        account = self._git_account(patch.get("account"))
         username = str(patch.get("username") or "").strip()
         auth_method = str(patch.get("auth_method") or "pat").strip().lower()
         if auth_method not in {"pat", "ssh"}:
@@ -1918,16 +1941,26 @@ class DashboardState:
             data = self._read_settings()
             entries = data.get("git_hosts")
             entries = entries if isinstance(entries, list) else []
-            previous = next((item for item in entries if isinstance(item, dict) and item.get("host") == host), {})
+            previous = self._git_host_entry(entries, host, account) or {}
             previous = previous if isinstance(previous, dict) else {}
+            other_accounts = [item for item in entries if isinstance(item, dict) and item.get("host") == host
+                              and item.get("account", "") != account]
+            if any(item.get("provider") != provider for item in other_accounts):
+                raise ValueError("All accounts for a Git host must use the same provider")
+            is_default = (patch.get("set_default") is True or previous is self._git_host_entry(entries, host)
+                          or not other_accounts)
+            if is_default:
+                for item in other_accounts:
+                    item["is_default"] = False
             if not username:
                 username = str(previous.get("username") or "")
             previous_known_hosts = str(previous.get("known_hosts") or "")
-            entries = [item for item in entries if not isinstance(item, dict) or item.get("host") != host]
+            entries = [item for item in entries if not isinstance(item, dict)
+                       or item.get("host") != host or item.get("account", "") != account]
             data["git_hosts"] = entries
             secrets = data.setdefault("secrets", {})
-            secret_name = self._git_secret_name(host)
-            ssh_secret_name = self._git_ssh_secret_name(host)
+            secret_name = self._git_secret_name(host, account)
+            ssh_secret_name = self._git_ssh_secret_name(host, account)
             public_key = str(previous.get("ssh_public_key") or "")
             if clear_token:
                 secrets.pop(secret_name, None)
@@ -1951,31 +1984,45 @@ class DashboardState:
                 public_key = git_remote.inspect_ssh_credentials(host, secrets[ssh_secret_name], final_known_hosts)
             if auth_method == "ssh" and (not secrets.get(ssh_secret_name) or not final_known_hosts):
                 raise ValueError("SSH authentication requires a private key and verified known_hosts entry")
-            entries.append({"host": host, "provider": provider, "username": username, "auth_method": auth_method,
+            entries.append({"host": host, "provider": provider, "account": account, "is_default": is_default,
+                            "username": username, "auth_method": auth_method,
                             "known_hosts": final_known_hosts, "ssh_public_key": public_key})
             data["git_hosts"] = entries
             self._write_settings(data)
         return self.get_git_hosts()
 
-    def delete_git_host(self, raw_host):
+    def delete_git_host(self, raw_host, raw_account=None):
         host = git_remote.normalize_host(raw_host)
+        account = self._git_account(raw_account)
         with self.workbench_state_lock:
             data = self._read_settings()
+            mappings = data.get("git_repository_accounts") or {}
+            if any(isinstance(item, dict) and item.get("host") == host and item.get("account") == account
+                   for item in mappings.values()):
+                raise ValueError("This account is selected by a repository; change that selection before removing it")
             data["git_hosts"] = [entry for entry in (data.get("git_hosts") or [])
-                                 if not isinstance(entry, dict) or entry.get("host") != host]
+                                 if not isinstance(entry, dict) or entry.get("host") != host
+                                 or entry.get("account", "") != account]
             secrets = data.setdefault("secrets", {})
-            secrets.pop(self._git_secret_name(host), None)
-            secrets.pop(self._git_ssh_secret_name(host), None)
+            secrets.pop(self._git_secret_name(host, account), None)
+            secrets.pop(self._git_ssh_secret_name(host, account), None)
             self._write_settings(data)
         return {"ok": True, "deleted": host}
 
-    def git_credentials_for_host(self, raw_host, transport="https"):
+    def git_credentials_for_host(self, raw_host, transport="https", repository_path=None, account=None):
         host = git_remote.normalize_host(raw_host)
         with self.workbench_state_lock:
             data = self._read_settings()
-            entry = next((item for item in (data.get("git_hosts") or [])
-                          if isinstance(item, dict) and item.get("host") == host), None)
+            if repository_path is not None and account is None:
+                selected = (data.get("git_repository_accounts") or {}).get(repository_path)
+                if selected:
+                    if selected.get("host") != host:
+                        raise ValueError("The repository origin changed; select its Git account again")
+                    account = selected.get("account", "")
+            entry = self._git_host_entry(data.get("git_hosts") or [], host, account)
             if not entry:
+                if account is not None:
+                    raise ValueError("The selected Git account no longer exists")
                 return None
             try:
                 stored_host, provider = git_remote.validate_host_provider(entry.get("host"), entry.get("provider"))
@@ -1983,15 +2030,16 @@ class DashboardState:
                 return None
             if stored_host != host:
                 return None
+            account = self._git_account(entry.get("account"))
             if transport == "ssh":
-                private_key = (data.get("secrets") or {}).get(self._git_ssh_secret_name(host), "")
+                private_key = (data.get("secrets") or {}).get(self._git_ssh_secret_name(host, account), "")
                 if not private_key:
                     return None
                 return {"host": host, "method": "ssh", "private_key": private_key,
                         "known_hosts": str(entry.get("known_hosts") or ""),
                         "username": str(entry.get("username") or "")}
             return {"host": host, "provider": provider, "username": entry.get("username", ""),
-                    "token": (data.get("secrets") or {}).get(self._git_secret_name(host), "")}
+                    "token": (data.get("secrets") or {}).get(self._git_secret_name(host, account), "")}
 
     def clone_workspace_git(self, remote_url, destination):
         remote = git_remote.parse_remote_url(remote_url)
@@ -2004,7 +2052,59 @@ class DashboardState:
         return result
 
     def workspace_git_status(self, path):
-        return {"ok": True, "status": git_remote.repository_status(self.workspace_root, path)}
+        status = git_remote.repository_status(self.workspace_root, path)
+        with self.workbench_state_lock:
+            status["credential_selection"] = (self._read_settings().get("git_repository_accounts") or {}).get(status["path"])
+        return {"ok": True, "status": status}
+
+    def set_workspace_git_account(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Git account selection must be an object")
+        status = git_remote.repository_status(self.workspace_root, body.get("path"))
+        if not status["remote_host"]:
+            raise ValueError("The repository needs a supported origin remote")
+        account = body.get("account")
+        if account is not None:
+            account = self._git_account(account)
+        with self.workbench_state_lock:
+            data = self._read_settings()
+            mappings = data.setdefault("git_repository_accounts", {})
+            if account is None:
+                mappings.pop(status["path"], None)
+            else:
+                if not self._git_host_entry(data.get("git_hosts") or [], status["remote_host"], account):
+                    raise ValueError("The selected account is not configured for this Git host")
+                mappings[status["path"]] = {"host": status["remote_host"], "account": account}
+            self._write_settings(data)
+        return self.workspace_git_status(status["path"])
+
+    def git_host_api(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Git host API request must be an object")
+        repository = body.get("repository")
+        if repository:
+            status = git_remote.repository_status(self.workspace_root, repository)
+            host = status["remote_host"]
+            if not host:
+                raise ValueError("The repository needs a supported origin remote")
+            if body.get("host") and git_remote.normalize_host(body["host"]) != host:
+                raise ValueError("Git host does not match the repository origin")
+            repository = status["path"]
+            api_host = status["remote_api_host"]
+        else:
+            host = git_remote.normalize_host(body.get("host"))
+            api_host = host
+            repository = None
+        account = self._git_account(body["account"]) if body.get("account") is not None else None
+        credentials = self.git_credentials_for_host(host, repository_path=repository, account=account)
+        if not credentials or not credentials.get("token"):
+            raise ValueError("Save a personal access token for this Git account")
+        result = git_remote.call_host_api(
+            api_host, credentials["provider"], credentials["token"], body.get("method"), body.get("path"),
+            headers=body.get("headers"), body=body.get("body"), body_base64=body.get("body_base64"),
+            confirm=body.get("confirm"), api_service=body.get("api_service", "core"),
+        )
+        return {"ok": True, "response": result}
 
     def workspace_git_repositories(self):
         return {"ok": True, "repositories": git_remote.list_workspace_repositories(self.workspace_root)}
@@ -2029,7 +2129,9 @@ class DashboardState:
         if body.get("confirm") is not True:
             raise ValueError(f"Confirm the Git {action} operation")
         status = git_remote.repository_status(self.workspace_root, path)
-        credentials = self.git_credentials_for_host(status["remote_host"], status["remote_transport"]) if status["remote_host"] else None
+        credentials = self.git_credentials_for_host(
+            status["remote_host"], status["remote_transport"], repository_path=status["path"],
+        ) if status["remote_host"] and action in {"pull_ff", "push", "push_tag"} else None
         if action == "commit":
             selected_paths = body.get("paths") if isinstance(body.get("paths"), list) else []
             sensitive_paths = [str(path) for path in selected_paths if self._looks_sensitive_git_path(str(path))]
@@ -4892,8 +4994,18 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return
             self._send_json({"ok": True, "deleted": profile_id})
             return
-        if clean_path in ("/api/git/hosts", "/api/git/hosts/delete", "/api/workspace/git/clone",
-                  "/api/workspace/git/operation"):
+        if clean_path in ("/api/git/hosts", "/api/git/hosts/delete", "/api/git/request", "/api/workspace/git/clone",
+                  "/api/workspace/git/operation", "/api/workspace/git/credential"):
+            if clean_path == "/api/git/request":
+                if not self._require_terminal_auth():
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    length = -1
+                if length <= 0 or length > 24 * 1024 * 1024:
+                    self._send_json({"ok": False, "message": "Git host API request is empty or too large"}, status=413)
+                    return
             try:
                 body = self._read_json_body()
                 if not isinstance(body, dict):
@@ -4901,10 +5013,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 if clean_path == "/api/git/hosts":
                     payload = self.state.save_git_host(body)
                 elif clean_path == "/api/git/hosts/delete":
-                    payload = self.state.delete_git_host(body.get("host"))
+                    payload = self.state.delete_git_host(body.get("host"), body.get("account"))
+                elif clean_path == "/api/git/request":
+                    payload = self.state.git_host_api(body)
                 elif clean_path == "/api/workspace/git/clone":
                     result = self.state.clone_workspace_git(body.get("url"), body.get("destination"))
                     payload = {"ok": True, **result}
+                elif clean_path == "/api/workspace/git/credential":
+                    payload = self.state.set_workspace_git_account(body)
                 else:
                     payload = self.state.workspace_git_operation(body)
             except json.JSONDecodeError:

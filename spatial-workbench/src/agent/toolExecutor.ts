@@ -159,6 +159,16 @@ export async function executeTool(
         return { ok: true, output: `Updated Canvas document "${result.document.title}" to revision ${result.document.revision}. The previous version was saved.` };
       }
 
+      case "git_accounts": {
+        const { hosts } = await compatClient.getGitHosts();
+        return { ok: true, output: JSON.stringify(hosts, null, 2) };
+      }
+
+      case "git_host_api": {
+        const { response } = await compatClient.requestGitHostApi(args, terminalToken);
+        return { ok: response.status >= 200 && response.status < 300, output: JSON.stringify(response, null, 2) };
+      }
+
       case "git_status": {
         const path = toWorkspaceRelativePath(String(args.path ?? ""));
         if (!path) return { ok: false, output: "Missing project repository path." };

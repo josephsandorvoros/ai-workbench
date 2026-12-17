@@ -14,7 +14,7 @@ import unittest
 import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -1757,6 +1757,7 @@ class ApiContractTests(unittest.TestCase):
             })
             self.assertEqual(saved["hosts"], [{
                 "host": "github.com", "provider": "github", "username": "", "auth_method": "pat",
+                "account": "", "is_default": True,
                 "token_set": True, "ssh_key_set": False, "ssh_public_key": "", "known_hosts_set": False,
             }])
             _, listed = server.get_json("/api/git/hosts")
@@ -1782,6 +1783,86 @@ class ApiContractTests(unittest.TestCase):
             _, deleted = server.post_json("/api/git/hosts/delete", {"host": "github.com"})
             self.assertEqual(deleted["deleted"], "github.com")
             self.assertNotIn(secret_name, json.loads(settings_path.read_text(encoding="utf-8"))["secrets"])
+
+    def test_multiple_git_accounts_and_repository_selection_preserve_legacy_tokens(self):
+        with contract_server() as server:
+            server.post_json("/api/git/hosts", {"host": "github.com", "provider": "github", "token": "legacy-token"})
+            settings_path = server.temp_root / "hermes" / "spatial-workbench" / "settings.json"
+            stored = json.loads(settings_path.read_text(encoding="utf-8"))
+            stored["git_hosts"][0].pop("account")
+            stored["git_hosts"][0].pop("is_default")
+            settings_path.write_text(json.dumps(stored), encoding="utf-8")
+            server.post_json("/api/git/hosts", {
+                "host": "github.com", "provider": "github", "account": "work", "token": "work-token",
+            })
+            server.post_json("/api/git/hosts", {"host": "github.com", "provider": "github"})
+            state = server.server.state
+            self.assertEqual(state.git_credentials_for_host("github.com")["token"], "legacy-token")
+            _, listed = server.get_json("/api/git/hosts")
+            self.assertEqual([(h["account"], h["is_default"]) for h in listed["hosts"]], [("", True), ("work", False)])
+            self.assertNotIn("legacy-token", json.dumps(listed))
+            self.assertNotIn("work-token", json.dumps(listed))
+
+            repo = server.workspace_root / "projects" / "accounts"
+            repo.mkdir(parents=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/acme/repo.git"], check=True)
+            _, selected = server.post_json("/api/workspace/git/credential", {"path": "projects/accounts", "account": "work"})
+            self.assertEqual(selected["status"]["credential_selection"], {"host": "github.com", "account": "work"})
+            with patch.object(dashboard_server.git_remote, "push_current_branch", return_value={"path": "projects/accounts"}) as push:
+                server.post_json("/api/workspace/git/operation", {"action": "push", "path": "projects/accounts", "confirm": True})
+                self.assertEqual(push.call_args.args[2]["token"], "work-token")
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.status = 200
+            response.headers = {}
+            response.read.return_value = b'{"value":"work-token"}'
+            with patch.object(dashboard_server.git_remote, "build_opener") as build:
+                build.return_value.open.return_value = response
+                _, api_result = server.post_json("/api/git/request", {
+                    "repository": "projects/accounts", "method": "GET", "path": "/user",
+                })
+                self.assertEqual(build.return_value.open.call_args.args[0].get_header("Authorization"), "Bearer work-token")
+                self.assertNotIn("work-token", json.dumps(api_result))
+            with self.assertRaises(HTTPError):
+                server.post_json("/api/git/hosts/delete", {"host": "github.com", "account": "work"})
+            server.post_json("/api/git/hosts", {"host": "github.com", "provider": "github", "account": "work", "set_default": True})
+            self.assertEqual(state.git_credentials_for_host("github.com")["token"], "work-token")
+            server.post_json("/api/workspace/git/credential", {"path": "projects/accounts", "account": ""})
+            self.assertEqual(state.git_credentials_for_host("github.com", repository_path="projects/accounts")["token"], "legacy-token")
+            subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin", "https://gitlab.example/acme/repo.git"], check=True)
+            with self.assertRaises(HTTPError):
+                server.post_json("/api/workspace/git/operation", {"action": "push", "path": "projects/accounts", "confirm": True})
+            subprocess.run(["git", "-C", str(repo), "remote", "set-url", "origin", "https://github.com/acme/repo.git"], check=True)
+            server.post_json("/api/workspace/git/credential", {"path": "projects/accounts", "account": None})
+            self.assertEqual(state.git_credentials_for_host("github.com", repository_path="projects/accounts")["token"], "work-token")
+            server.post_json("/api/git/hosts/delete", {"host": "github.com", "account": "work"})
+            self.assertEqual(state.git_credentials_for_host("github.com")["token"], "legacy-token")
+
+    def test_git_host_api_uses_selected_account_and_requires_terminal_auth(self):
+        with contract_server({"WORKBENCH_AUTH": "token", "TERMINAL_API_TOKEN": "terminal-secret"}) as server:
+            server.post_json("/api/git/hosts", {"host": "github.com", "provider": "github", "account": "work", "token": "work-token"})
+            body = {"host": "github.com", "account": "work", "method": "GET", "path": "/user"}
+            with self.assertRaises(HTTPError) as raised:
+                server.post_json("/api/git/request", body)
+            self.assertEqual(raised.exception.code, 401)
+            with patch.object(dashboard_server.git_remote, "call_host_api", return_value={"status": 200, "body": "ok", "headers": {}}) as call:
+                _, result = server.post_json("/api/git/request", body, headers={"X-Terminal-Token": "terminal-secret"})
+                self.assertEqual(call.call_args.args[:5], ("github.com", "github", "work-token", "GET", "/user"))
+            self.assertNotIn("work-token", json.dumps(result))
+
+    def test_git_host_api_for_ssh_origin_does_not_use_ssh_port_for_https(self):
+        with contract_server() as server:
+            server.post_json("/api/git/hosts", {
+                "host": "forgejo.example:2222", "provider": "forgejo", "username": "alice", "token": "token",
+            })
+            repo = server.workspace_root / "projects" / "ssh-api"
+            repo.mkdir(parents=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "ssh://git@forgejo.example:2222/o/r.git"], check=True)
+            with patch.object(dashboard_server.git_remote, "call_host_api", return_value={"status": 200, "body": "", "headers": {}}) as call:
+                server.post_json("/api/git/request", {"repository": "projects/ssh-api", "method": "GET", "path": "/user"})
+                self.assertEqual(call.call_args.args[:3], ("forgejo.example", "forgejo", "token"))
 
     def test_git_host_ssh_key_is_write_only_and_known_host_pinned(self):
         if not shutil.which("ssh-keygen"):

@@ -1009,7 +1009,8 @@ class JobEngine:
                 raise ValueError("Project repository needs an HTTPS origin remote before publishing")
             remote_url = remote_result.stdout.strip()
             remote = git_remote.parse_remote_url(remote_url)
-            credentials = self.git_credentials(remote.host) if self.git_credentials else None
+            repository_path = repo.relative_to(self.workspace_root.resolve()).as_posix()
+            credentials = self.git_credentials(remote.host, repository_path=repository_path) if self.git_credentials else None
             if not credentials or not credentials.get("token"):
                 raise ValueError("Save an access token for this Git host before publishing")
             provider = credentials.get("provider")
@@ -1023,7 +1024,10 @@ class JobEngine:
             claimed = True
 
             if not pushed_commit:
-                git_remote.push_branch(repo, remote_url, attempt["project_branch"], credentials)
+                push_credentials = credentials if remote.transport == "https" else self.git_credentials(
+                    remote.host, transport=remote.transport, repository_path=repository_path,
+                )
+                git_remote.push_branch(repo, remote_url, attempt["project_branch"], push_credentials)
                 pushed_commit = commit
                 with self._db() as db:
                     db.execute("UPDATE worker_attempts SET project_pushed_at=?, project_pushed_commit=?, "

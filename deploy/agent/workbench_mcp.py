@@ -247,6 +247,20 @@ def command_board(command: str, **payload) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _git_accounts(args: dict):
+    hosts = api_get("/api/git/hosts").get("hosts")
+    if not isinstance(hosts, list):
+        return False, "Could not read the configured Git accounts."
+    return True, json.dumps(hosts, ensure_ascii=False, indent=2)
+
+
+def _git_host_api(args: dict):
+    result = api_post("/api/git/request", args).get("response")
+    if not isinstance(result, dict) or not isinstance(result.get("status"), int):
+        return False, "Git host API returned an invalid response."
+    return 200 <= result["status"] < 300, json.dumps(result, ensure_ascii=False, indent=2)
+
+
 def _git_status(args: dict):
     path = to_workspace_relative_path(as_string(args.get("path")))
     if not path:
@@ -673,6 +687,8 @@ HANDLERS = {
     "read_canvas_document": _read_canvas_document,
     "edit_canvas_document": _edit_canvas_document,
     "git_status": _git_status,
+    "git_accounts": _git_accounts,
+    "git_host_api": _git_host_api,
     "git_commit": _git_commit,
     "git_pull_ff": _git_pull_ff,
     "git_push": _git_push,
@@ -752,6 +768,28 @@ TOOLS = [
         required=["id", "revision", "content"],
     ),
     # --- Git tools ---
+    _tool(
+        "git_accounts",
+        "List configured Git hosts and account names, default account and credential status. Tokens and private keys are never returned.",
+        {},
+    ),
+    _tool(
+        "git_host_api",
+        "Call any REST or GraphQL endpoint on a configured GitHub, GitLab, or Forgejo API using its server-held token. Use git_accounts to discover hosts and accounts. Supply repository to use its selected account, or host and optional account for organization-level calls. API path is relative to the provider API root, e.g. /repos/owner/repo/issues or /graphql. Mutating methods require explicit user request and confirm=true. Redirects are not followed; responses over 8 MB and request bodies over 16 MB are rejected.",
+        {
+            "repository": {"type": "string", "description": "Workspace-relative repository path under projects/."},
+            "host": {"type": "string", "description": "Configured Git host; required without repository."},
+            "account": {"type": "string", "description": "Optional named account override; empty string selects the original account."},
+            "method": {"type": "string", "enum": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]},
+            "path": {"type": "string", "description": "Provider API path and optional query, beginning with /."},
+            "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+            "body": {"type": "string", "description": "Request body text, typically JSON."},
+            "body_base64": {"type": "string", "description": "Binary body encoded in base64, instead of body."},
+            "api_service": {"type": "string", "enum": ["core", "uploads"]},
+            "confirm": {"type": "boolean", "description": "True only after explicit user approval of a write operation."},
+        },
+        required=["method", "path"],
+    ),
     _tool(
         "git_status",
         "Read branch, upstream, ahead/behind counts, and changed-file status for a project under projects/. This is read-only.",

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import git_remote
 
@@ -35,6 +35,60 @@ class GitRemoteTests(unittest.TestCase):
         self.run_git("-C", repo, "add", "README.md")
         self.run_git("-C", repo, "commit", "-m", "initial")
         return repo
+
+    def test_git_host_api_scopes_credentials_and_redacts_response(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 200
+        response.headers = {"Content-Type": "application/json", "Link": "<https://api.github.com/next>; rel=next"}
+        response.read.return_value = b'{"value":"secret-token"}'
+        with patch.object(git_remote, "build_opener") as build:
+            build.return_value.open.return_value = response
+            result = git_remote.call_host_api(
+                "github.com", "github", "secret-token", "POST", "/repos/a/b/issues?state=open",
+                headers={"Content-Type": "application/json"}, body='{"title":"Test"}', confirm=True,
+            )
+        request = build.return_value.open.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/repos/a/b/issues?state=open")
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret-token")
+        self.assertEqual(request.data, b'{"title":"Test"}')
+        self.assertNotIn("secret-token", json.dumps(result))
+        self.assertIn("[redacted]", result["body"])
+        self.assertIsInstance(build.call_args.args[0], git_remote._NoApiRedirect)
+
+    def test_git_host_api_rejects_unsafe_requests_and_supports_binary(self):
+        for path in ("//other.example/path", "/../admin", "/%252e%252e/admin", "/%25252525252e/admin", "/a%5cb"):
+            with self.subTest(path=path), self.assertRaises(git_remote.GitRemoteError):
+                git_remote.call_host_api("github.com", "github", "secret", "GET", path)
+        with self.assertRaisesRegex(git_remote.GitRemoteError, "Confirm"):
+            git_remote.call_host_api("github.com", "github", "secret", "DELETE", "/repos/a/b")
+        with self.assertRaisesRegex(git_remote.GitRemoteError, "header"):
+            git_remote.call_host_api("github.com", "github", "secret", "GET", "/user", headers={"Authorization": "other"})
+        with self.assertRaisesRegex(git_remote.GitRemoteError, "header"):
+            git_remote.call_host_api("github.com", "github", "secret", "GET", "/user", headers={"X-HTTP-Method-Override": "DELETE"})
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status = 201
+        response.headers = {}
+        response.read.return_value = b"\xff\x00"
+        with patch.object(git_remote, "build_opener") as build:
+            build.return_value.open.return_value = response
+            result = git_remote.call_host_api("github.com", "github", "secret", "POST", "/repos/a/b/releases/1/assets?name=x",
+                                              body_base64="/wA=", confirm=True, api_service="uploads")
+        self.assertEqual(build.return_value.open.call_args.args[0].full_url,
+                         "https://uploads.github.com/repos/a/b/releases/1/assets?name=x")
+        self.assertEqual(build.return_value.open.call_args.args[0].get_header("Content-type"), "application/octet-stream")
+        self.assertEqual(result["body_base64"], "/wA=")
+
+    def test_git_host_api_returns_redirect_and_http_error_without_following(self):
+        error = git_remote.HTTPError("https://api.github.com/user", 302, "Found",
+                                     {"Location": "https://other.example/"}, io.BytesIO(b"redirect"))
+        with patch.object(git_remote, "build_opener") as build:
+            build.return_value.open.side_effect = error
+            result = git_remote.call_host_api("github.com", "github", "secret", "GET", "/user")
+        self.assertEqual(result["status"], 302)
+        self.assertEqual(result["headers"]["Location"], "https://other.example/")
+        self.assertEqual(build.return_value.open.call_count, 1)
 
     def test_unconfigured_hosts_must_resolve_publicly(self):
         remote = git_remote.parse_remote_url("https://forgejo.example/o/r.git")

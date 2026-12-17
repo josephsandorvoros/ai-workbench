@@ -1,6 +1,8 @@
 """Remote Git operations for workspace repositories."""
 
 import json
+import base64
+import binascii
 import ipaddress
 import os
 import re
@@ -14,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
 PROVIDERS = {"github", "gitlab", "forgejo"}
@@ -402,6 +404,7 @@ def repository_status(workspace_root, value):
         "ahead": ahead,
         "behind": behind,
         "remote_host": remote.host if remote else "",
+        "remote_api_host": urlsplit(remote.origin).netloc if remote else "",
         "remote_transport": remote.transport if remote else "",
         "changes": changes,
         "clean": not changes,
@@ -768,6 +771,106 @@ def _api_configuration(remote, provider):
     if provider == "forgejo":
         return f"{remote.origin}/api/v1", {"Authorization": "token"}
     raise GitRemoteError("Choose GitHub, GitLab, or Forgejo for pull request creation")
+
+
+class _NoApiRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def call_host_api(host, provider, token, method, path, headers=None, body=None, body_base64=None, confirm=False, api_service="core"):
+    host, provider = validate_host_provider(host, provider)
+    if not isinstance(token, str) or not token:
+        raise GitRemoteError("Save a personal access token for this Git account")
+    method = str(method or "").upper()
+    if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
+        raise GitRemoteError("Unsupported Git host API method")
+    if method not in {"GET", "HEAD", "OPTIONS"} and confirm is not True:
+        raise GitRemoteError("Confirm the Git host API write operation")
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or len(path) > 8192:
+        raise GitRemoteError("API path must start with a single slash")
+    parsed = urlsplit(path)
+    decoded_path = parsed.path
+    for _ in range(4):
+        decoded_path = unquote(decoded_path)
+    if (parsed.scheme or parsed.netloc or parsed.fragment or "\\" in decoded_path
+            or any(ord(char) < 32 or ord(char) == 127 for char in path + decoded_path)
+            or re.search(r"%[0-9a-fA-F]{2}", decoded_path)
+            or any(part in {".", ".."} for part in decoded_path.split("/"))):
+        raise GitRemoteError("API path is invalid")
+    if body is not None and body_base64 is not None:
+        raise GitRemoteError("Provide either body or body_base64, not both")
+    if body is not None and not isinstance(body, str):
+        raise GitRemoteError("API body must be text")
+    if body_base64 is not None:
+        if not isinstance(body_base64, str) or len(body_base64) > 24 * 1024 * 1024:
+            raise GitRemoteError("API body is too large or invalid")
+        try:
+            payload = base64.b64decode(body_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise GitRemoteError("API body_base64 is invalid") from exc
+    else:
+        payload = body.encode("utf-8") if body is not None else None
+    if payload is not None and len(payload) > 16 * 1024 * 1024:
+        raise GitRemoteError("API request body exceeds 16 MB")
+    if headers is None:
+        headers = {}
+    if not isinstance(headers, dict) or len(headers) > 30:
+        raise GitRemoteError("API headers must be an object with at most 30 entries")
+    request_headers = {"Accept": "application/json", "User-Agent": "AI-Workbench"}
+    for key, value in headers.items():
+        if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,100}", key)
+                or not isinstance(value, str) or len(value) > 4096
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                or key.lower() in {"host", "authorization", "private-token", "proxy-authorization", "cookie", "content-length",
+                                   "connection", "transfer-encoding", "forwarded", "x-http-method",
+                                   "x-http-method-override", "x-method-override"}
+                or key.lower().startswith("x-forwarded-")):
+            raise GitRemoteError("API request contains a forbidden or invalid header")
+        request_headers[key] = value
+    if payload is not None and not any(key.lower() == "content-type" for key in request_headers):
+        request_headers["Content-Type"] = "application/octet-stream" if body_base64 is not None else "application/json"
+    if provider == "github":
+        if api_service == "uploads" and host == "github.com":
+            root = "https://uploads.github.com"
+        elif api_service == "core":
+            root = "https://api.github.com" if host == "github.com" else f"https://{host}/api/v3"
+        else:
+            raise GitRemoteError("Uploads service is only available for github.com")
+        request_headers["Authorization"] = f"Bearer {token}"
+    elif provider == "gitlab":
+        if api_service != "core":
+            raise GitRemoteError("Uploads service is only available for github.com")
+        root = f"https://{host}/api/v4"
+        request_headers["PRIVATE-TOKEN"] = token
+    else:
+        if api_service != "core":
+            raise GitRemoteError("Uploads service is only available for github.com")
+        root = f"https://{host}/api/v1"
+        request_headers["Authorization"] = f"token {token}"
+    request = Request(root + path, data=payload, method=method, headers=request_headers)
+    try:
+        response = build_opener(_NoApiRedirect()).open(request, timeout=60)
+    except HTTPError as exc:
+        response = exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise GitRemoteError("Could not reach the configured Git host API") from exc
+    with response:
+        raw = response.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise GitRemoteError("Git host API response exceeds 8 MB; use pagination or a narrower request")
+        raw = raw.replace(token.encode("utf-8"), b"[redacted]")
+        result_headers = {}
+        for key in ("Content-Type", "Link", "ETag", "Location", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"):
+            value = response.headers.get(key)
+            if value:
+                result_headers[key] = value.replace(token, "[redacted]").replace(quote(token, safe=""), "[redacted]")
+        result = {"status": response.status, "headers": result_headers}
+    try:
+        result["body"] = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        result["body_base64"] = base64.b64encode(raw).decode("ascii")
+    return result
 
 
 def create_review_request(remote_url, provider, token, head, base, title, body=""):

@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react"
 import { detectRuntimeMode, getCapabilityView } from "./api/capabilityRegistry";
 import { compatClient, type AppConfig, type CanvasDocument, type CapabilityState, type NodeStats, type StatsSourceResponse } from "./api/compatClient";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
+import { GitCredentialsDialog } from "./components/GitCredentialsDialog";
 import { SourceControlWorkbench } from "./components/SourceControlWorkbench";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { WikiWorkbench } from "./components/WikiWorkbench";
@@ -408,6 +409,7 @@ export function App() {
   const [projectFocus, setProjectFocus] = useState<{ path: string; request: number } | null>(null);
   const [projectFileRequest, setProjectFileRequest] = useState<{ path: string; request: number } | null>(null);
   const [projectBrowseRequest, setProjectBrowseRequest] = useState(0);
+  const [gitCredentialsOpen, setGitCredentialsOpen] = useState(false);
   const [createdCanvasItem, setCreatedCanvasItem] = useState<CanvasDocument | null>(null);
   const [openCreatedRequest, setOpenCreatedRequest] = useState(0);
   const [canvasItemNotice, setCanvasItemNotice] = useState(false);
@@ -1001,6 +1003,7 @@ export function App() {
                   openFileRequest={projectFileRequest}
                   browseRequest={projectBrowseRequest}
                   onOpenSourceControl={openSourceControl}
+                  onOpenGitCredentials={() => setGitCredentialsOpen(true)}
                   onContextChange={setProjectContext}
                 />}
               />}
@@ -1023,6 +1026,7 @@ export function App() {
                 active={showCanvas && activeWorkspaceTab === "source-control"}
                 initialPath={sourceControlPath}
                 onOpenProjects={() => selectWorkspaceTab("project")}
+                onOpenGitCredentials={() => setGitCredentialsOpen(true)}
               />}
             </div>
             <div
@@ -1088,6 +1092,7 @@ export function App() {
         </section>
 
       </div>
+      <GitCredentialsDialog open={gitCredentialsOpen} onClose={() => setGitCredentialsOpen(false)} />
     </main>
   );
 }
