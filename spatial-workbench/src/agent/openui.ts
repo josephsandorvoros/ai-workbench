@@ -166,7 +166,18 @@ export function openUIActionDraft(event: ActionEvent, source = "", state: Record
   return [`Form response: ${heading}`, ...lines].join("\n");
 }
 
-export const OPENUI_INSTRUCTIONS = openuiLibrary.prompt({
+export type OpenUIMode = "auto" | "on" | "off";
+
+const hint = "For requested in-chat visuals (tables, comparison charts, dashboards or forms), load the openui-lang-authoring skill if available and follow its validation guidance. Otherwise use normal Markdown.";
+let instructions: string | undefined;
+
+export function withOpenUI(prompt: string, mode: OpenUIMode): string {
+  if (mode === "on") return `${prompt}\n\n${instructions ??= generateInstructions()}`;
+  if (mode === "auto") return `${prompt}\n\n${hint}`;
+  return prompt;
+}
+
+const generateInstructions = () => openuiLibrary.prompt({
   preamble: "AI Workbench can display an interactive OpenUI visual inside a fenced ```openui block alongside your normal Markdown answer. Use one when a chart, dashboard, table, or form would help, but do not add one to ordinary prose or code answers. Use only data provided by the user or tool results; never invent facts. Include a useful explanation outside the block.",
   toolCalls: false,
   bindings: true,

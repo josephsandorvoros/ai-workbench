@@ -256,6 +256,47 @@ test("form saves and opens again with the recorded answer", async (t) => {
   assert.equal(await page.getByLabel("Which project?").inputValue(), "Demo");
 });
 
+test("OpenUI guidance is per message and regeneration reuses the original mode", async (t) => {
+  const { page } = await fixture(t);
+  const prompts = [];
+  await page.route("**/api/settings", route => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/hermes/chat/prompt", route => {
+    prompts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, cursor: 0, status: "streaming" } });
+  });
+  await page.route("**/api/hermes/chat/events?*", route => route.fulfill({ json: {
+    ok: true, closed: true, cursor: 1,
+    events: [{ seq: 1, type: "message.complete", payload: { text: "Done" } }],
+  } }));
+  const picker = page.getByLabel("OpenUI for this message");
+  const draft = page.getByLabel("Agent chat input");
+  const regenerate = button(page, "Regenerate response");
+  async function send() {
+    await draft.fill("Compare A and B");
+    await draft.press("Enter");
+    await regenerate.waitFor();
+    assert.equal(await picker.inputValue(), "auto");
+    return prompts.at(-1).text;
+  }
+  const auto = await send();
+  assert.match(auto, /openui-lang-authoring/);
+  await picker.selectOption("off");
+  const plain = await send();
+  assert.match(plain, /Canvas conversation ID:.*[\s\S]*Compare A and B$/);
+  assert.doesNotMatch(plain, /OpenUI/i);
+  assert.ok(auto.startsWith(plain) && auto.length - plain.length < 400);
+  await picker.selectOption("on");
+  const full = await send();
+  assert.ok(full.startsWith(plain));
+  assert.equal(full.match(/## Component Signatures/g)?.length, 1);
+  await regenerate.click();
+  await regenerate.waitFor();
+  assert.equal(prompts.length, 4);
+  assert.equal(prompts.at(-1).text, full);
+  assert.equal(await send(), auto);
+  assert.ok(prompts.at(-1).messages.every(message => !/openui/i.test(message.content)));
+});
+
 test("Canvas sync failure recovers without losing a draft", async (t) => {
   const { page, state } = await fixture(t);
   const draft = page.getByLabel("Agent chat input");

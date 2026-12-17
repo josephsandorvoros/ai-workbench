@@ -4,7 +4,9 @@ Choose a connection in **Agent Workbench**, then use the central **Chat**. Tools
 
 Every connection uses the same Hermes service, configured tools, MCP servers, skills, and memory. **Hermes configured provider**, **OpenAI API**, **Local model API**, and **Custom API endpoint** choose inference, not a different tool runner. Most MCP tools are discovered through Hermes's native tool search rather than listed upfront. See [Models & connections](#help/connections).
 
-Chat can add charts, dashboards, tables, and forms when useful. Responses still include normal text; not every model will produce a visual. Form submissions add the values to the composer so you can review them before sending; they do not execute actions or tools. Avoid entering passwords or secrets into generated forms. Form entries are not restored after reloading the chat. If a visual cannot be parsed, its source is shown instead. Copying a reply copies that source, and spoken replies omit visual blocks. Visuals stay in the chat and do not create Canvas items. External images, link actions, and direct OpenUI tool queries are not enabled.
+Use the **OpenUI** picker beside the model for charts, dashboards, tables, and forms. **Auto** suggests the OpenUI authoring skill when useful, if available. Choose **On** to send the full instructions for this message, or **Off** to send no OpenUI guidance. The picker returns to Auto after sending or switching chats. Regenerate uses the original mode. All modes can display visuals, but not every model will produce one.
+
+Form submissions add the values to the composer so you can review them before sending; they do not execute actions or tools. Avoid entering passwords or secrets into generated forms. Form entries are not restored after reloading the chat. If a visual cannot be parsed, its source is shown instead. Copying a reply copies that source, and spoken replies omit visual blocks. Visuals stay in the chat and do not create Canvas items. External images, link actions, and direct OpenUI tool queries are not enabled.
 
 ## Keep questions and answers in Canvas
 

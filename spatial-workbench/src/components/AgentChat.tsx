@@ -23,7 +23,7 @@ import {
   parseSlashQuery,
   type SlashItem,
 } from "../agent/slashMenu";
-import { OPENUI_INSTRUCTIONS, openUIActionDraft } from "../agent/openui";
+import { openUIActionDraft, withOpenUI, type OpenUIMode } from "../agent/openui";
 import { canvasContextPrompt, type ActiveCanvasContext } from "../agent/activeCanvasContext";
 import { compatClient } from "../api/compatClient";
 import { followHermesTurn, hermesLive } from "../api/hermesLiveClient";
@@ -302,6 +302,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   });
   useEffect(() => { onActiveSessionChange?.(activeSessionId); }, [activeSessionId, onActiveSessionChange]);
   const [input, setInput] = useState("");
+  const [openUIMode, setOpenUIMode] = useState<OpenUIMode>("auto");
   const [isThinking, setIsThinking] = useState(false);
   const mobileChat = useMobileChat();
   const [speechEngineOverride, setSpeechEngineOverride] = useState<"browser" | "service" | null>(null);
@@ -1192,6 +1193,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       speechSynthesisAbortRef.current?.abort();
       stopSpeechPlayback();
       setActiveSessionId(session.id);
+      setOpenUIMode("auto");
       setLastTurnInputTokens(null);
       setGatewayContext(null);
       setMessages(session.messages);
@@ -1209,6 +1211,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     stopSpeechPlayback();
     const nextId = createChatSessionId();
     setActiveSessionId(nextId);
+    setOpenUIMode("auto");
     setLastTurnInputTokens(null);
     setGatewayContext(null);
     setMessages([]);
@@ -1223,6 +1226,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     speechSynthesisAbortRef.current?.abort();
     stopSpeechPlayback();
     setActiveSessionId(session.id);
+    setOpenUIMode("auto");
     setLastTurnInputTokens(null);
     setGatewayContext(null);
     setMessages(session.messages);
@@ -1431,7 +1435,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   const actualModel = requestsTurn?.model || (liveActivity?.chatId === activeSessionId ? liveActivity.turn?.model : "");
   const label = labelOverride ?? (actualModel ? `Hermes · ${actualModel}` : `Hermes tools · ${providerLabel(providerConfig)}`);
 
-  async function sendMessage(overrideText?: string) {
+  async function sendMessage(overrideText?: string, mode = openUIMode) {
     const attachments = overrideText === undefined ? pendingAttachments : [];
     const rawText = (overrideText ?? input).trim() || (attachments.length > 0 ? "Please look at the attached files." : "");
     if (!rawText || steerBusy || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech) return;
@@ -1521,19 +1525,20 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     const promptText = [canvasContextPrompt(canvasContext, activeSessionId, instructions), buildContextPrompt(chips), buildAttachmentPrompt(attachments), commandPrompt ?? text]
       .filter(Boolean)
       .join("\n\n");
-    const modelPromptText = `${promptText}\n\n${OPENUI_INSTRUCTIONS}`;
     const images = attachments.flatMap((item) => (item.dataUrl ? [item.dataUrl] : []));
 
     const userMessage: ChatMessage = {
       id: `user-${Date.now()}`,
       role: "user",
       content: text,
+      openUIMode: mode,
       timestamp: Date.now(),
       context: chips.length > 0 ? chips : undefined,
     };
     if (images.length > 0) imagesByMessage.current.set(userMessage.id, images);
     const history = [...messages, userMessage];
     setMessages(history);
+    setOpenUIMode("auto");
     setInput("");
     setContextChips([]);
     setPendingAttachments([]);
@@ -1560,7 +1565,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         ...current,
         { id: assistantId, role: "assistant", content: "", timestamp: Date.now() },
       ]);
-      const started = await hermesLive.prompt(activeSessionId, modelPromptText, images, previous);
+      const started = await hermesLive.prompt(activeSessionId, withOpenUI(promptText, mode), images, previous);
       const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
       saveActiveHermesRun(activeSessionId, run);
       if (stopRequestedRef.current) handleStop();
@@ -1621,7 +1626,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
     let cut = messages.length;
     while (cut > 0 && messages[cut - 1].role !== "user") cut -= 1;
     setMessages(messages.slice(0, cut));
-    void sendMessage(lastUser.content);
+    void sendMessage(lastUser.content, lastUser.openUIMode ?? "auto");
   }
 
   /** Copy a message's content to the clipboard. */
@@ -2038,6 +2043,21 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
               +
             </button>
             <ModelPicker models={menuModels} />
+            <select
+              className="chat-picker-btn"
+              aria-label="OpenUI for this message"
+              title="Auto suggests the OpenUI skill when useful. On includes full instructions. Off adds nothing. Resets after sending."
+              value={openUIMode}
+              disabled={isThinking}
+              onChange={(event) => {
+                const mode = event.currentTarget.value;
+                if (mode === "auto" || mode === "on" || mode === "off") setOpenUIMode(mode);
+              }}
+            >
+              <option value="auto">OpenUI: Auto</option>
+              <option value="on">OpenUI: On</option>
+              <option value="off">OpenUI: Off</option>
+            </select>
             <span className="agent-chat-input-toolbar-spacer" />
             {isThinking && (
               <button

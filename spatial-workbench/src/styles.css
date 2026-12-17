@@ -860,6 +860,7 @@ h3 {
 .agent-chat-input-toolbar {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-xs);
   margin-top: 0.1rem;
 }
@@ -5009,7 +5010,9 @@ h3 {
   .conversation-stage .agent-chat-messages { padding: var(--space-md); overscroll-behavior: contain; }
   .conversation-stage .agent-chat-input-row { padding: var(--space-sm) var(--space-sm) max(var(--space-sm), env(safe-area-inset-bottom)); }
   .conversation-stage .agent-chat-input { font-size: var(--font-size-base); min-height: 60px; max-height: 25dvh; }
-  .conversation-stage .agent-chat-input-toolbar { flex-wrap: wrap; }
+  .conversation-stage .agent-chat-input-toolbar .chat-picker { flex: 1; min-width: 60px; }
+  .conversation-stage .agent-chat-input-toolbar-spacer { display: none; }
+  .conversation-stage .chat-picker button.chat-picker-btn { max-width: 100%; }
   .conversation-stage .chat-picker-btn { min-height: 44px; }
   .conversation-stage .chat-picker-menu { position: fixed; left: var(--space-sm); right: var(--space-sm); bottom: max(var(--space-sm), env(safe-area-inset-bottom)); min-width: 0; max-height: 50dvh; }
   .conversation-stage .chat-picker-item { min-height: 44px; overflow-wrap: anywhere; }

@@ -1,3 +1,5 @@
+import type { OpenUIMode } from "./openui";
+
 /** A tool call the agent made during an assistant turn (VS Code-style card). */
 export interface ToolCallRecord {
   id: string;
@@ -28,6 +30,7 @@ export interface SavedChatMessage {
   toolCalls?: ToolCallRecord[];
   /** User turns: context chips attached via @-mentions. */
   context?: ContextChip[];
+  openUIMode?: OpenUIMode;
   /** Assistant turns: streamed reasoning/thinking text (collapsible). */
   reasoning?: string;
 }
