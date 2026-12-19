@@ -28,6 +28,8 @@ def apply_patch(root, relative_path, patch_name):
         correction = source.partition("class SessionCorrectionParams(SessionParams):\n")[2].split("\nclass ", 1)[0]
         if "    voice_aside: VoiceAside | None = None" in correction.splitlines():
             patch_name = "current-turn-contract-voice.patch"
+            if "    attachments: list[dict[str, str]] | None = None" in correction.splitlines():
+                patch_name = "current-turn-contract-voice-attachments.patch"
     patch = PATCHES / patch_name
     environment = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
     command = ["git", "-C", str(root), "apply", "--whitespace=nowarn"]

@@ -11,6 +11,32 @@ from hermes_runtime import RuntimeManager
 
 
 class HermesPatchTests(unittest.TestCase):
+    def test_voice_and_attachments_contract_is_patched_idempotently_and_rejects_conflicts(self):
+        source = textwrap.dedent('''\
+            class SessionCorrectionParams(SessionParams):
+                text: str
+                voice_aside: VoiceAside | None = None
+                # ``session.steer`` only: staged media ``[{path, mime}]``, the ``prompt.submit`` attachment shape.
+                attachments: list[dict[str, str]] | None = None
+
+
+            class SessionCorrectionResult(Result):
+                status: CorrectionStatus
+        ''')
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "tui_gateway/contracts/sessions.py"
+            target.parent.mkdir(parents=True)
+            target.write_text(source)
+            hermes_patches.apply_runtime_patches(directory)
+            hermes_patches.apply_runtime_patches(directory)
+            expected = source.replace("    text: str\n", "    text: str\n    current_turn_only: bool = False\n")
+            self.assertEqual(target.read_text(), expected)
+            conflict = source.replace("    voice_aside:", "    current_turn_only: bool = True\n    voice_aside:")
+            target.write_text(conflict)
+            with self.assertRaisesRegex(ValueError, "conflicts"):
+                hermes_patches.apply_runtime_patches(directory)
+            self.assertEqual(target.read_text(), conflict)
+
     def test_voice_aside_contract_keeps_voice_field_and_rejects_conflicting_defaults(self):
         source = textwrap.dedent('''\
             class SessionCorrectionParams(SessionParams):

@@ -1,0 +1,12 @@
+--- a/tui_gateway/contracts/sessions.py
++++ b/tui_gateway/contracts/sessions.py
+@@ -661,8 +661,9 @@
+ class SessionCorrectionParams(SessionParams):
+     text: str
++    current_turn_only: bool = False
+     voice_aside: VoiceAside | None = None
+     # ``session.steer`` only: staged media ``[{path, mime}]``, the ``prompt.submit`` attachment shape.
+     attachments: list[dict[str, str]] | None = None
+ 
+ 
+ class SessionCorrectionResult(Result):
