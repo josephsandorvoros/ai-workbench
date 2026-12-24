@@ -12,7 +12,7 @@ function records(value: unknown): Record<string, unknown>[] {
 }
 
 export function HermesRequestCard({ chatId, request, onAnswered }: {
-  chatId: string; request: HermesLiveInput; onAnswered: (id: string) => void;
+  chatId: string; request: HermesLiveInput; onAnswered: (id: string, decision?: string) => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Record<string, string[]>>({});
@@ -25,7 +25,7 @@ export function HermesRequestCard({ chatId, request, onAnswered }: {
   const approvalChoices = Array.isArray(params.choices) && params.choices.length
     ? params.choices.filter((choice): choice is string => typeof choice === "string")
     : ["once", "deny"];
-  const title = method === "approval" ? "Allow this Hermes action?"
+  const title = method === "approval" ? `Approval needed · ${text(params.tool_name) || "Hermes"}`
     : method === "clarify" ? "Hermes needs your input"
     : method === "setup_choose" ? text(params.question) || "Choose an option"
       : method === "sudo" || method === "display.install.sudo" ? "Approve elevated access"
@@ -63,7 +63,9 @@ export function HermesRequestCard({ chatId, request, onAnswered }: {
     setError("");
     try {
       await hermesLive.answer(chatId, request.id, result);
-      onAnswered(request.id);
+      const decision = result.choice === "once" ? "Allowed once" : result.choice === "session" ? "Allowed for this session"
+        : result.choice === "always" ? "Always allowed" : "Denied";
+      onAnswered(request.id, method === "approval" ? `${text(params.tool_name) || "Hermes"} · ${decision}` : undefined);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -84,7 +86,7 @@ export function HermesRequestCard({ chatId, request, onAnswered }: {
     </label>;
   }
 
-  return <form className="hermes-request-card" aria-label={title} onSubmit={event => {
+  return <form className="hermes-request-card" data-method={method} aria-label={title} onSubmit={event => {
     event.preventDefault();
     if (method !== "approval") void answer(false);
   }}>
@@ -120,8 +122,8 @@ export function HermesRequestCard({ chatId, request, onAnswered }: {
         <p className="muted small">Sent directly to Hermes. Not added to chat history. Hermes may store credentials you explicitly provide for setup or a vault.</p>
       </>}
       <div className="provider-actions">
-        {method === "approval" ? approvalChoices.map(choice =>
-          <button className="btn secondary small" key={choice} type="button" onClick={() => void submit({ choice })}>
+        {method === "approval" ? approvalChoices.filter(choice => ["once", "session", "always", "deny"].includes(choice)).map(choice =>
+          <button className={`btn ${choice === "once" ? "primary" : "secondary"} small`} key={choice} type="button" onClick={() => void submit({ choice })}>
             {choice === "once" ? "Allow once" : choice === "session" ? "Allow for this session"
               : choice === "always" ? "Always allow" : "Deny"}
           </button>) : <>

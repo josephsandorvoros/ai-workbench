@@ -511,6 +511,8 @@ export const compatClient = {
     getJson<{ ok: boolean; repositories: WorkspaceGitRepository[] }>("/api/workspace/git/repositories"),
   getWorkspaceGitStatus: (path: string) =>
     getJson<{ ok: boolean; status: WorkspaceGitStatus }>(withQuery("/api/workspace/git/status", { path })),
+  getWorkspaceGitDiff: (path: string, file: string, scope: "staged" | "unstaged") =>
+    getJson<{ ok: boolean; patch: string }>(withQuery("/api/workspace/git/diff", { path, file, scope })),
   setWorkspaceGitAccount: (path: string, account: string | null) =>
     postJson<{ ok: boolean; status: WorkspaceGitStatus }>("/api/workspace/git/credential", { path, account }),
   getWorkspaceGitHistory: (path: string, limit = 30) =>

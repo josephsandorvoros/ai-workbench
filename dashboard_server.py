@@ -4439,6 +4439,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return
             self._send_json(payload)
             return
+        if self.path.split("?", 1)[0] == "/api/workspace/git/diff":
+            params = self._query_params()
+            try:
+                patch = git_remote.repository_diff(self.state.workspace_root, params.get("path", ""),
+                                                   params.get("file", ""), params.get("scope", ""))
+            except ValueError as exc:
+                self._send_json({"ok": False, "message": str(exc)}, status=400)
+                return
+            self._send_json({"ok": True, "patch": patch})
+            return
         if self.path.split("?", 1)[0] == "/api/workspace/git/repositories":
             try:
                 payload = self.state.workspace_git_repositories()

@@ -29,6 +29,20 @@ const STATUS_ICONS: Record<Exclude<ToolCallRecord["status"], "running">, IconNam
   error: "x",
 };
 
+function activitySummary(call: ToolCallRecord) {
+  if (call.writes?.length) return call.writes.map(file => file.path).join(", ");
+  if (!call.args.startsWith("{")) return call.summary;
+  try {
+    const args = JSON.parse(call.args);
+    const target = args.path || args.command || args.query || args.url;
+    return typeof target === "string" ? target : call.summary;
+  } catch (error) {
+    // Saved tool arguments may be truncated.
+    if (error instanceof SyntaxError) return call.summary;
+    throw error;
+  }
+}
+
 function toolStatusIcon(status: ToolCallRecord["status"]): IconName {
   return status === "running" ? "gear" : STATUS_ICONS[status];
 }
@@ -63,8 +77,8 @@ export function ToolCallCard({ call, live, onApprove, onDeny }: ToolCallCardProp
             <Icon name={toolStatusIcon(call.status)} size={15} />
           )}
         </span>
-        <span className="tool-card-name">{call.name}</span>
-        <span className="tool-card-summary">{call.summary}</span>
+        <span className="tool-card-name" title={call.name}>{call.name.replaceAll("_", " ")}</span>
+        <span className="tool-card-summary">{activitySummary(call)}</span>
         <span className={`tool-card-status tool-card-status-${call.status}`}>{STATUS_LABEL[call.status]}</span>
         {hasDetail ? (
           <span className="tool-card-chevron">

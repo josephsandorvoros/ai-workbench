@@ -35,9 +35,17 @@ Type `/` to see the command menu. It can include local commands, available skill
 
 Selecting a skill inserts an editable instruction into the message. Selecting a model or provider profile changes the chat connection; it does not change job-worker defaults.
 
+## Review agent activity
+
+Expand **Turn activity** for tool arguments and results. **Files touched** groups successful file writes reported by Hermes, including writes made before a turn stopped. Counts appear only when a single write supplies a complete file patch. Shell commands and other tools that do not identify their writes can still change the workspace without appearing in this summary.
+
+On desktop, select a linked project path to see its **current Git diff**, not a snapshot of that turn. It may include later edits by other people or tools. If the change was committed or reverted, there may be no diff left. The repository and branch beside the voice controls identify the view, not the agent's working directory.
+
 ## Modes, approvals, and stopping
 
 Hermes decides which actions need approval from its own `approvals` settings. Workbench displays each requested approval explicitly with the choices Hermes offers; legacy browser Plan/Ask/Auto settings no longer auto-answer these requests. Clarifications, setup choices, sudo, secrets, and vault prompts also appear as request panels and can be skipped. Credential values stay out of chat history; Hermes may store credentials you explicitly provide for setup or a vault. Never enter secrets into ordinary model-generated forms.
+
+Review the command in the amber approval panel above the composer. Terminal mirrors the pending request; answer it in chat. The acknowledgement confirms the decision, not that the command succeeded.
 
 **Stop** interrupts the current Hermes turn for every inference connection. Clearing a conversation does not undo files or commands that already ran.
 

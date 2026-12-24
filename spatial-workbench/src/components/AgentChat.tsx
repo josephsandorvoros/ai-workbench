@@ -58,6 +58,7 @@ import {
 } from "../agent/toolCallSummary";
 import { Markdown } from "./Markdown";
 import { ToolCallCard } from "./ToolCallCard";
+import { projectWritePath, type ToolWrite } from "../agent/hermesLiveEvents";
 import { MentionMenu } from "./MentionMenu";
 import { ModelPicker } from "./ChatPickers";
 import { Icon, type IconName } from "./Icon";
@@ -133,6 +134,9 @@ function createChatSessionId() {
 }
 
 interface AgentChatProps {
+  repository?: { path: string; branch: string };
+  workspaceRoot?: string;
+  onReviewFile?: (path: string) => void;
   /** Optional override for the provider label (defaults to the live shared provider). */
   labelOverride?: string;
   onActiveSessionChange?: (id: string) => void;
@@ -276,7 +280,32 @@ function handleSlashCommand(
   }
 }
 
-export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasNoticeError, canvasSyncError, onOpenCanvasItem, onSetup, onRetryServices }: AgentChatProps) {
+function TurnWrites({ calls, workspaceRoot, onReviewFile }: Pick<AgentChatProps, "workspaceRoot" | "onReviewFile"> & { calls: ToolCallRecord[] }) {
+  const files = new Map<string, ToolWrite>();
+  for (const call of calls) {
+    if (call.status !== "done") continue;
+    for (const write of call.writes ?? []) {
+      const key = projectWritePath(write.path, workspaceRoot) ?? write.path;
+      files.set(key, files.has(key) ? { path: write.path, action: write.action } : write);
+    }
+  }
+  if (!files.size) return null;
+  return <details className="turn-writes" open>
+    <summary>{files.size} {files.size === 1 ? "file" : "files"} touched</summary>
+    {[...files].map(([path, write]) => {
+      const projectPath = projectWritePath(path, workspaceRoot);
+      return <div className="turn-write" key={path}>
+        <Icon name="file" size={14} />{write.action}
+        {projectPath && onReviewFile
+          ? <button type="button" title={`Review current Git changes: ${path}`} onClick={() => onReviewFile(projectPath)}>{path}</button>
+          : <span>{path}</span>}
+        {write.added !== undefined && <small>+{write.added} <b>−{write.removed}</b></small>}
+      </div>;
+    })}
+  </details>;
+}
+
+export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverride, onActiveSessionChange, onHermesActivityChange, canvasContext = null, canvasNotice, canvasNoticeError, canvasSyncError, onOpenCanvasItem, onSetup, onRetryServices }: AgentChatProps) {
   const providerConfig = useAgentProvider();
   const nativeInference = providerConfig.kind === "hermes" || providerConfig.baseUrl.replace(/\/+$/, "") === "/hermes-gw";
   const nativeCatalog = useProviderCatalog("hermes", nativeInference);
@@ -380,7 +409,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
       running: isThinking,
       startedAt: current?.startedAt ?? null,
       lastEventAt: Math.max(current?.lastEventAt ?? 0, subagents?.lastEventAt ?? 0) || null,
-      turn: turn && subagents ? { ...turn, subagents: subagents.turn.subagents } : turn,
+      turn: turn && subagents ? { ...turn, subagents: subagents.turn.subagents, approvals: subagents.turn.approvals } : turn,
       error: current?.error || subagents?.error || "",
       notice: subagents?.notice || "",
     });
@@ -440,6 +469,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
   const [menuProfiles, setMenuProfiles] = useState<{ name: string }[]>([]);
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuNotice, setMenuNotice] = useState<string | null>(null);
+  useEffect(() => setMenuNotice(null), [activeSessionId]);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const slashQuery = parseSlashQuery(input);
@@ -1259,6 +1289,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
           args: tool.args,
           status: tool.status,
           output: tool.output,
+          writes: tool.writes,
         })),
       ];
       patchMessage(run.assistantId, {
@@ -1791,6 +1822,7 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
                     ) : null}
                   </details>
                 ) : null}
+                {message.toolCalls?.length ? <TurnWrites calls={message.toolCalls} workspaceRoot={workspaceRoot} onReviewFile={onReviewFile} /> : null}
                 {message.content || showThinking ? (
                   <div className="chat-msg-content md">
                     {showThinking ? (
@@ -1893,12 +1925,15 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
         <div className="document-error" role="alert" key={warning}>{warning}</div>)}
       {[...(requestsTurn?.inputs ?? []), ...(requestsTurn?.approvals ?? []).map(approval => ({
         id: approval.id, method: "approval", params: { command: approval.command,
-          description: approval.description, choices: approval.choices },
+          description: approval.description, choices: approval.choices, tool_name: approval.toolName },
       }))].map(request =>
         <HermesRequestCard key={`${activeSessionId}-${request.id}`} chatId={activeSessionId} request={request}
-          onAnswered={id => setSubagentActivity(current => current?.chatId === activeSessionId
+          onAnswered={(id, decision) => {
+            if (decision) setMenuNotice(decision);
+            setSubagentActivity(current => current?.chatId === activeSessionId
             ? { ...current, turn: { ...current.turn, inputs: current.turn.inputs.filter(input => input.id !== id),
-              approvals: current.turn.approvals.filter(approval => approval.id !== id) } } : current)} />)}
+              approvals: current.turn.approvals.filter(approval => approval.id !== id) } } : current);
+          }} />)}
       {menuNotice && (
         <div className="slash-menu-notice" role="status">
           {menuNotice}
@@ -2020,7 +2055,8 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             ref={inputRef}
             className="agent-chat-input"
             rows={2}
-            placeholder={isThinking ? "Guide the running agent… (Enter to send, Shift+Enter for newline)" : mobileChat ? "Message the agent…" : "Message the agent… (type / for commands, @ for context, Shift+Enter for newline)"}
+            placeholder={isThinking ? "Guide the running agent…" : mobileChat ? "Message the agent…" : "Message the agent, @ for context or / for commands…"}
+            title="Enter to send, Shift+Enter for a new line"
             value={input}
             readOnly={speechEngine === "browser" && (isStartingSpeech || isRecordingSpeech)}
             onChange={(event) => setInput(event.target.value)}
@@ -2096,6 +2132,9 @@ export function AgentChat({ labelOverride, onActiveSessionChange, onHermesActivi
             <button className="agent-chat-speech-mic" type="button" aria-expanded={voiceSettings} onClick={() => setVoiceSettings(!voiceSettings)}>
               Voice settings{speechRepliesEnabled ? " · auto" : ""}
             </button>
+            {repository && !voiceSettings && <span className="composer-repo" title={`Viewing ${repository.path} · ${repository.branch || "detached HEAD"}`}>
+              <Icon name="branch" size={13} /> {repository.path.split("/").pop()} · {repository.branch || "detached HEAD"}
+            </span>}
             {voiceSettings && <>
             <label className="agent-chat-voice-select-label">
               <span>Speech</span>

@@ -29,7 +29,7 @@ async function fixture(t, query = "", options = {}) {
     ahead: 0, behind: 0, remote_host: "github.com", remote_transport: "https",
     credential_selection: state.gitSelection,
     clean: false, author_name: "", author_email: "",
-    changes: Array.from({ length: 80 }, (_, i) => ({
+    changes: state.changes ?? Array.from({ length: 80 }, (_, i) => ({
       path: `src/file-${i}.ts`, status: " M", related_path: null,
       conflicted: false, staged: false, unstaged: true,
     })),
@@ -80,6 +80,8 @@ async function fixture(t, query = "", options = {}) {
         return reply({ repositories: [{ path: "projects/demo", branch: "main" }] });
       case "/api/workspace/git/status":
         return reply({ status: gitStatus() });
+      case "/api/workspace/git/diff":
+        return reply({ patch: `@@ -1 +1 @@\n-before\n+${url.searchParams.get("scope")} ${url.searchParams.get("file")}\n` });
       case "/api/workspace/git/credential": {
         const { account } = request.postDataJSON();
         state.gitSelection = account === null ? null : { host: "github.com", account };
@@ -99,6 +101,75 @@ async function fixture(t, query = "", options = {}) {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+test("Projects tracks local changes and opens the matching repository", async (t) => {
+  const { page, state } = await fixture(t, "?tab=project", { viewport: { width: 1600, height: 900 } });
+  state.changes = [{ path: "result.png", status: " M", staged: false, unstaged: true }];
+  await page.locator(".project-tree-name").click();
+  await page.locator(".git-summary", { hasText: "main · 1 changed" }).waitFor();
+  assert.equal(await page.locator(".project-tree .git-marker").textContent(), "M");
+  assert.equal(await page.locator(".activity-bar .git-count").textContent(), "1");
+  await page.getByLabel("Changed only").check();
+  state.changes = [
+    { path: "new.ts", status: "??", unstaged: true },
+    { path: "gone.ts", status: " D", unstaged: true },
+    { path: "src/after.ts", related_path: "before.ts", status: "R ", staged: true },
+    { path: "added.ts", status: "A ", staged: true },
+  ];
+  await page.locator(".git-summary", { hasText: "4 changed" }).waitFor({ timeout: 9000 });
+  assert.deepEqual(await page.locator(".project-tree .git-marker").allTextContents(), ["?", "D", "R", "A"]);
+  assert.match(await page.locator(".project-tree").innerText(), /before.ts → src\/after.ts/);
+  await page.getByText("gone.ts", { exact: true }).click();
+  await page.getByText("+unstaged gone.ts", { exact: true }).waitFor();
+  assert.ok((await page.locator(".git-diff pre").boundingBox()).y < page.viewportSize().height / 2);
+  assert.equal(await button(page, "Open file").count(), 0);
+  await button(page, "Back to changes").click();
+  await page.locator(".git-summary").click();
+  await page.locator(".source-control-change-list li").first().waitFor();
+  assert.equal(await page.getByLabel("Git repository").inputValue(), "projects/demo");
+  await page.getByLabel("Select added.ts").check();
+  await button(page, "added.ts").click();
+  await page.getByText("+staged added.ts", { exact: true }).waitFor();
+  await button(page, "Back to changes").click();
+  assert.ok(await page.getByLabel("Select added.ts").isChecked());
+});
+
+test("Projects scopes folder counts to the nested repo and reports unavailable status", async (t) => {
+  const { page } = await fixture(t, "?tab=project");
+  const root = "projects/demo/nested";
+  await page.route("**/api/workspace/list**", route => {
+    const path = new URL(route.request().url()).searchParams.get("path") || "";
+    const name = path === "" ? "projects" : path === "projects" ? "demo" : path === "projects/demo" ? "nested" : "src";
+    return route.fulfill({ json: { ok: true, path, items: [{ name, is_dir: true, path: path ? `${path}/${name}` : name }] } });
+  });
+  await page.route("**/api/workspace/git/repositories", route => route.fulfill({ json: {
+    ok: true, repositories: [{ path: "projects/demo" }, { path: root }],
+  } }));
+  let unavailable = false;
+  await page.route("**/api/workspace/git/status**", route => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (unavailable) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+    return route.fulfill({ json: { ok: true, status: { path, branch: "main",
+      changes: path === root ? [{ path: "src/a.ts", status: "MM" }] : [] } } });
+  });
+  await button(page, "Refresh folder").click();
+  for (const name of ["projects", "demo", "nested"]) {
+    await page.locator(".project-tree-name").filter({ hasText: name }).click();
+  }
+  await page.locator(".git-summary", { hasText: "nested · main · 1 changed" }).waitFor();
+  await page.locator('.project-tree-row[title="projects/demo/nested/src"] small').waitFor();
+  await page.getByLabel("Changed only").check();
+  await page.getByText("src/a.ts", { exact: true }).waitFor();
+  await page.getByLabel("Changed only").uncheck();
+  assert.equal(await page.locator(`.project-tree-row[title="${root}"]`).getAttribute("aria-expanded"), "true");
+  unavailable = true;
+  await button(page, "Refresh folder").click();
+  await button(page, "Git unavailable · Retry").waitFor();
+  assert.equal(await page.locator(".activity-bar .git-count").textContent(), "!");
+  unavailable = false;
+  await button(page, "Git unavailable · Retry").click();
+  await page.locator(".git-summary", { hasText: "1 changed" }).waitFor();
+});
+
 test("source control keeps sections separate and opens Git credentials directly", async (t) => {
   const { page, state } = await fixture(t, "?tab=source-control", { viewport: { width: 1600, height: 800 } });
   await page.getByLabel("Git repository").selectOption("projects/demo");
@@ -254,6 +325,60 @@ test("form saves and opens again with the recorded answer", async (t) => {
   await button(page, "Pinned").click();
   await page.getByText("Untitled form", { exact: true }).click();
   assert.equal(await page.getByLabel("Which project?").inputValue(), "Demo");
+});
+
+test("confirmed writes open the current patch and project tools preserve chat and review", async (t) => {
+  const { page } = await fixture(t, "?tab=project", { viewport: { width: 1600, height: 900 } });
+  await page.route("**/api/settings", route => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/hermes/chat/prompt", route => route.fulfill({ json: { ok: true, cursor: 0, status: "streaming" } }));
+  const write = { name: "patch", result: { success: true, files_modified: ["/demo/projects/demo/src/file-7.ts"] } };
+  await page.route("**/api/hermes/chat/events?*", route => route.fulfill({ json: {
+    ok: true, closed: true, cursor: 3, events: [
+      { seq: 1, type: "tool.complete", payload: { ...write, tool_id: "a" } },
+      { seq: 2, type: "tool.complete", payload: { ...write, tool_id: "b" } },
+      { seq: 3, type: "message.complete", payload: { text: "Done" } },
+    ],
+  } }));
+  const draft = page.getByLabel("Agent chat input");
+  await draft.fill("Update the file");
+  await draft.press("Enter");
+  await page.getByText("1 file touched").waitFor();
+  await draft.fill("Keep this draft");
+  await button(page, "projects/demo/src/file-7.ts").click();
+  const patch = page.getByText("+unstaged src/file-7.ts", { exact: true });
+  await patch.waitFor();
+  const diff = await page.locator(".git-diff").boundingBox();
+  assert.ok(diff.height > 450 && diff.y < 260);
+  const tabs = page.getByRole("navigation", { name: "Project tools" });
+  await tabs.getByText("Terminal").click();
+  await button(page, "New shell").waitFor();
+  await tabs.getByText("Files").click();
+  await page.locator(".project-tree").waitFor();
+  await tabs.getByText("Changes").click();
+  await patch.waitFor();
+  assert.equal(await draft.inputValue(), "Keep this draft");
+});
+
+test("approval shows the exact command and sends only the chosen scope", async (t) => {
+  const { page } = await fixture(t, "?tab=terminal");
+  let answer;
+  await page.route("**/api/hermes/chat/events?*", route => route.fulfill({ json: {
+    ok: true, closed: true, cursor: 1, events: [{ seq: 1, type: "approval.request",
+      payload: { id: "req", command: "npm test -- --watch=false", choices: ["once", "deny"] } }],
+  } }));
+  await page.route("**/api/hermes/chat/respond", route => {
+    answer = route.request().postDataJSON();
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.reload();
+  await page.locator(".terminal-approval").waitFor();
+  assert.equal(await page.locator(".hermes-request-card pre").textContent(), "npm test -- --watch=false");
+  assert.equal(await button(page, "Always allow").count(), 0);
+  await button(page, "Allow once").click();
+  await page.getByText(/terminal · Allowed once/).waitFor();
+  await page.locator(".terminal-approval").waitFor({ state: "hidden" });
+  assert.deepEqual(answer.result, { choice: "once" });
+  assert.equal(answer.request_id, "req");
 });
 
 test("OpenUI guidance is per message and regeneration reuses the original mode", async (t) => {

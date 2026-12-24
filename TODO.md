@@ -29,9 +29,82 @@ Completed items are in the development preview, not deployed. Canvas context inc
 
 Distinguish built-in tools from user-added tools in the interface. Work out how custom tools are registered with the relevant agent or browser execution path, including permissions and any required credentials.
 
+## Desktop workflow backlog
+
+Goal: answer **what changed, who changed it, and what should I review next** without leaving the conversation. Suggested order, not a release commitment.
+
+### What to borrow
+
+| Reference | Useful pattern | Workbench gap |
+| --- | --- | --- |
+| [Kilo Desktop](https://kilo.ai/desktop) and [Git workflow](https://kilo.ai/docs/desktop/features/git) | Edit counts in chat, always-visible change tracker, file-to-diff navigation | Projects refreshes the tree, but the change list lives in Source Control. The editor's buffer comparison is not a Git diff. |
+| [OpenCode Desktop](https://opencode.ai/desktop) | Parallel session tabs, line comments and browser beside chat | We have Jobs, chat and Run app. Carry the selected change through feedback and verification. |
+| [Hermes Desktop](https://hermesagent.com/desktop) and [workspace guide](https://hermesagent.com/docs/user-guide/desktop) | Pinned chats grouped by agent, scoped capabilities, separate machine and inference readiness | Make it clear which session can resume, which tools it can use and where they run. |
+| [Kilo source](https://github.com/Kilo-Org/kilo-desktop/tree/main/packages) | Separate Git client and pane layout packages | Share repository state between existing views; don't build another Git screen or replace Canvas. |
+
+### First: see changes as they happen
+
+- [x] **Show one live change count (v0.2.28).** Projects header and Source Control badge share local status. Refresh after saves, restores, reported Hermes writes and turn completion, plus five-second visible-tab polling and manual retry. No automatic fetch.
+- [x] **Mark files in place.** Give tree rows and the open file a trailing `M`, `A`, `D`, `R` or `?` with a readable status label. Roll unique changed paths up to collapsed folders. Add a **Changed only** filter that preserves expansion. Keep deleted paths reviewable and show both names for renames. Scope to the owning repo/worktree, not the whole workspace.
+- [x] **Summarize confirmed Hermes writes (v0.2.28).** Group touched paths per turn. Show line counts only for a single reported write with a complete patch. Link project files to current Git changes, not a historical snapshot.
+- [x] **Open a unified Git diff beside chat (v0.2.28).** Entry points: chat file links, tree markers, Changed only and Source Control filenames. Switch staged/unstaged comparisons, open the file or return to the list without toggling selection.
+- [ ] **Verify with live Hermes** using the milestone below. Automated browser tests used simulated provider events.
+- [ ] **Complete turn-level review.** Capture before/after versions for net totals across repeated writes, distinguish unattributed workspace changes and open the precise edited line in Projects.
+
+First milestone check: start with a user-modified file, have the agent edit another twice and create a third. Without refreshing, see three changed paths in Git but only two in the reply. Follow one to its diff and back without losing a draft. Repeat with an external edit, a stopped turn and a worker in a separate worktree.
+
+### Next: review, correct and verify
+
+- [ ] **Label the comparison.** Reuse the project diff editor. Distinguish **This turn** (captured versions only), **Unstaged** (index vs disk), **Staged** (HEAD vs index) and the existing unsaved buffer comparison. A partially staged file belongs in both Git groups. Offer split/unified view, next/previous change and explicit binary, oversized and unavailable states.
+- [ ] **Send line feedback to chat.** Select a range or hunk, choose **Ask for revision**, and add a removable path, line range and snippet to the composer. Let the user batch comments and inspect exactly what will be sent. Flag outdated anchors after edits instead of silently attaching different lines.
+- [ ] **Review the exact commit.** Put Stage/Unstage next to the relevant diff. Show the staged list and patch above the commit message, separate from unstaged edits. Recheck the reviewed state before committing; refresh and ask again if it changed. Keep sensitive-file warnings and push confirmation separate.
+- [ ] **Verify without losing the diff.** Open the existing terminal or Run app from review, showing the target folder and branch. Return to the same hunk. Offer selected test output as chat context. Never present a base-project preview as proof of a worker change; explain when a worktree cannot be previewed.
+- [ ] **Recover a bad turn selectively.** Start with versioned Workbench writes. Preview the reverse diff, let the user choose files, and block restoration over newer edits or unsaved buffers. Show which external changes lack history. Reopening a transcript must never rewind files.
+
+### Later: manage concurrent work
+
+- [ ] **Surface work that needs attention.** Add a compact **Needs you** group above running sessions for approvals, unanswered questions, failures and worker patches ready for review. Show project, agent and reason; jump straight to the pending action. Clear it on resolution, not merely on viewing.
+- [ ] **Make switching sessions predictable.** Pin active chats by project and agent. Restore each draft, attachments, selected file and review position independently. Distinguish **Resume live session** from **Open transcript**; never imply a saved copy reconnects a running process.
+- [ ] **Explain the active agent's capabilities.** Expand the provider label to show execution host, workspace, model readiness, enabled tools and approval scope. Link unavailable capabilities to the relevant settings. Distinguish an unreachable host from a connected host with no usable model.
+- [ ] **Follow a worker patch through delivery.** From Jobs, open the branch against its named base using the same review controls. Show the existing local merge and publish paths separately. After publishing, link the PR/MR and show its last known status with explicit refresh.
+
+### Visual and interaction rules
+
+Follow [DESIGN.md](DESIGN.md): dark surfaces, Inter labels, monospace for code, muted parent paths and a fixed right edge for counts. Use soft purple for additions, pink for removals and amber for conflicts, always paired with signs, icons or text. Keep the selected row distinct from file status. Prefer one quiet summary over a toast per write.
+
+Keep chat anchored and reuse the focused Canvas pane. On narrow screens use a unified diff and a single **Back to chat** action. Make row actions keyboard and touch accessible, preserve visible focus, and announce the completed change summary once rather than every refresh.
+
+### Desktop look and feel: one session, two panes
+
+- [x] **v0.2.28:** Compact activity rows and grouped file links, repository/branch beside the composer, scoped inline approvals with a Terminal reminder and decision acknowledgement, and Files / Changes / Terminal navigation.
+
+Use the [Kilo Desktop demo](https://kilo.ai/desktop) as a layout reference, not a new theme. Borrow the app inside the demo, not its playback controls or five-step marketing timeline. Apply these details as the corresponding workflows above are built.
+
+- [ ] **Keep the frame steady.** Put `Project › Session` at top left and Git actions at top right. Start near a 55/45 chat-to-work split with a draggable divider. Align the pane headers, use a narrow gutter, subtle borders and slightly raised active controls. Keep a new chat sparse: one project-specific prompt, not a grid of cards.
+- [ ] **Reopen charts and tables** from activity rows without adding a permanent tab for every Canvas item.
+- [ ] **Polish diff reading.** Add line numbers and per-file totals. Distinguish current Git counts from turn-specific counts.
+- [ ] **Finish composer context.** Show the actual execution location separately from the viewed repository, and session cost only when known.
+- [ ] **Keep delivery status in the header.** Pair change totals with a compact **Commit** menu for commit, push and PR/MR creation. Explain disabled actions. Offer editable drafts from the reviewed diff, keep remote actions explicit, and show progress, failure or the resulting PR link in the same spot.
+
+Visual check: walk through new chat → analysis output → two edits → command approval → review. The composer and pane boundaries stay put, the edit rows match their diffs, and switching to Terminal and back preserves the selected hunk. Only the pending decision should demand attention.
+
+### Carry the same feel beyond coding
+
+Reuse the interaction, not necessarily the split screen: keep the current task visible, summarize activity in a row and open the result where the user is already working. Give the main action a predictable spot at the right of the header. Keep secondary actions in a labeled menu, but never hide unsaved work, failures or pending decisions.
+
+- [ ] **Jobs: start with one worker's progress.** Keep the board visible when space permits. In job details, show `Worker › Attempt` above a short sequence of actions with elapsed time or outcome aligned right. Open logs, output or a patch from its row. Returning should restore the same lane, card and attempt, even after a retry.
+- [ ] **Canvas: make revisions easy to follow.** A chat row like `Updated budget.xlsx · 3 cells` should open the affected sheet and selection when known. For a document, jump to the edited section. Keep the item title, save state and History in the same positions across formats. Don't replace the user's active draft when a new result arrives.
+- [ ] **Wiki: move between reading and asking.** Keep the page breadcrumb and View/Edit switch steady. Select a passage, choose **Ask about selection**, and show a removable page reference and excerpt in chat. Return to the same heading and preserve any unsaved edits.
+- [ ] **Agent Workbench: browse without losing context.** Use compact rows for skills, memory and tools, with the name first and source or availability at the right. Open details in place, distinguish read-only from editable items, and retain the filter and selection after saving.
+- [ ] **Usage & cost: reveal detail on demand.** Lead with the current time range and totals. Keep activity rows easy to scan with aligned model, duration and cost. Expand one request for its breakdown without resetting filters; distinguish unavailable cost from zero.
+
+Try Jobs first: follow a worker from running to waiting for approval to completed output. Check that progress doesn't move the controls, the pending action stands out without relying on color, and closing detail returns to the same place on desktop and mobile.
+
 ## External Git Repositories
 
-Goal: let a user keep working in the Workbench while making a project portable to and from an external Git host, so the VM is not the only place the project exists. Build on the Projects view's existing local Git preview, sensitive-file warnings, confirmation, initialization, and initial-commit flow.
+Goal: make a project portable to and from an external Git host so the VM is not the only place it exists.
+
+Baseline: [Projects and Source Control](spatial-workbench/src/help/pages/projects.md) already cover initialization, clone, host accounts, status, staging, commits, clean-tree branch switching, history, fast-forward pull and push. The original checklist below mixes partial and outstanding requirements; verify remaining gaps before rebuilding anything. See [Desktop workflow backlog](#desktop-workflow-backlog) for the review experience.
 
 ### Project setup and connection
 

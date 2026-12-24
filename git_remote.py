@@ -413,6 +413,50 @@ def repository_status(workspace_root, value):
     }
 
 
+def repository_diff(workspace_root, value, path, scope):
+    if scope not in ("staged", "unstaged"):
+        raise GitRemoteError("Choose staged or unstaged changes")
+    status = repository_status(workspace_root, value)
+    change = next((item for item in status["changes"] if item["path"] == path), None)
+    if not change or not change[scope]:
+        raise GitRemoteError("This change is no longer available. Refresh Git status.")
+    repo = Path(workspace_root).resolve() / status["path"]
+    limit = 512 * 1024
+    if change["status"] == "??":
+        target = repo / path
+        try:
+            if target.resolve() != target or not target.is_file():
+                raise GitRemoteError("Only regular untracked files can be previewed")
+            with target.open("rb") as stream:
+                data = stream.read(limit + 1)
+        except (OSError, RuntimeError) as exc:
+            raise GitRemoteError("Cannot read untracked file") from exc
+        if len(data) > limit or data.count(b"\n") >= 10000:
+            raise GitRemoteError("File exceeds the preview limit (512 KB or 10,000 lines)")
+        if b"\0" in data:
+            raise GitRemoteError("Binary file: no text diff available")
+        if not data:
+            return "New empty file"
+        lines = data.decode("utf-8", "replace").removesuffix("\n").split("\n")
+        patch = f"@@ -0,0 +1,{len(lines)} @@\n" + "\n".join("+" + line for line in lines)
+        return patch if data.endswith(b"\n") else patch + "\n\\ No newline at end of file"
+
+    rename = change["related_path"] if change["status"][0 if scope == "staged" else 1] == "R" else None
+    args = ["-C", repo, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+            "--no-color", "--find-renames" if rename else "--no-renames", "--unified=3"]
+    if scope == "staged":
+        args.append("--cached")
+    args.extend(["--", path])
+    if rename:
+        args.append(rename)
+    patch = _run_git_bytes(args)
+    if len(patch) > limit or patch.count(b"\n") > 10000:
+        raise GitRemoteError("Diff exceeds the preview limit (512 KB or 10,000 lines)")
+    if not patch:
+        raise GitRemoteError("No patch available. Refresh Git status.")
+    return patch.decode("utf-8", "replace")
+
+
 def repository_history(workspace_root, value, limit=30):
     repo = resolve_workspace_repository(workspace_root, value)
     try:

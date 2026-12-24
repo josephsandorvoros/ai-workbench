@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { applyHermesEvent, emptyHermesTurn, type HermesLiveEvent, type HermesLiveTurn } from "./hermesLiveEvents.ts";
+import { applyHermesEvent, emptyHermesTurn, projectWritePath, type HermesLiveEvent, type HermesLiveTurn } from "./hermesLiveEvents.ts";
 
 function run(events: Array<[string, Record<string, unknown>?]>): HermesLiveTurn {
   return events.reduce(
@@ -10,6 +10,22 @@ function run(events: Array<[string, Record<string, unknown>?]>): HermesLiveTurn 
 }
 
 describe("applyHermesEvent", () => {
+  it("retains confirmed edits across interruption, excluding failures and no-ops", () => {
+    const path = "/work/projects/test/file.ts";
+    const result = { success: true, files_modified: [path], diff: "--- old\n+++ new\n@@ -1 +1,2 @@\n-a\n+b\n+c\n" };
+    const turn = run([
+      ["tool.complete", { tool_id: "1", name: "patch", result }],
+      ["tool.complete", { tool_id: "2", name: "patch", result: { ...result, no_change: true } }],
+      ["tool.complete", { tool_id: "3", name: "patch", result: { ...result, error: "failed" } }],
+      ["tool.complete", { tool_id: "4", name: "terminal", result }],
+      ["message.complete", { status: "interrupted" }],
+    ]);
+    assert.deepEqual(turn.tools.flatMap(tool => tool.writes ?? []), [{ path, action: "Edited", added: 2, removed: 1 }]);
+    assert.equal(projectWritePath(path, "/work/"), "projects/test/file.ts");
+    assert.equal(projectWritePath(path, "/other"), undefined);
+    assert.equal(projectWritePath("projects/test/../other/file"), undefined);
+  });
+
   it("streams text and reasoning and finishes on message.complete", () => {
     const turn = run([
       ["message.start"],

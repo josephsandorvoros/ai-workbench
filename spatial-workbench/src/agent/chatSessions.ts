@@ -1,4 +1,5 @@
 import type { OpenUIMode } from "./openui";
+import type { ToolWrite } from "./hermesLiveEvents";
 
 /** A tool call the agent made during an assistant turn (VS Code-style card). */
 export interface ToolCallRecord {
@@ -11,6 +12,7 @@ export interface ToolCallRecord {
   status: "pending" | "running" | "done" | "denied" | "error";
   /** Tool output (truncated) once finished. */
   output?: string;
+  writes?: ToolWrite[];
 }
 
 /** A context chip attached to a user message (VS Code @-mention style). */

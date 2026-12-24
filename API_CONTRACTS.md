@@ -62,6 +62,7 @@ This document is the active contract reference for the AI Workbench companion AP
 | `/api/git/hosts` | GET/POST | List sanitized Git hosts or save provider metadata and write-only PAT/SSH credentials | Projects Git host credentials |
 | `/api/git/hosts/delete` | POST | Remove a Git host and its stored credentials | Projects Git host credentials |
 | `/api/workspace/git/status` | GET | Read branch, upstream, changed files, and ahead/behind counts for a project repo | Projects Git panel and AI Git status tool |
+| `/api/workspace/git/diff` | GET | `path` (repository), `file` (changed repo-relative path), `scope` (`staged` or `unstaged`). Returns `{ok: true, patch}`; rejects stale selections and oversized previews (512 KB / 10,000 lines). | Projects and Source Control read-only review |
 | `/api/workspace/git/operation` | POST | Confirmed selected-file commit, fast-forward pull, or non-force push | Projects Git panel and AI Git tools |
 | `/api/jobs` | GET/POST | Job board list and create | Jobs board UI |
 | `/api/jobs/{id}` | GET | Single job with subtasks and events | Jobs board UI |

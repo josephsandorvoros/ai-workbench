@@ -1961,6 +1961,30 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual(listed["tags"][0]["name"], "v1.2.3")
             self.assertEqual(listed["tags"][0]["subject"], "Release 1.2.3")
 
+    def test_git_diff_distinguishes_index_disk_and_untracked_files(self):
+        with contract_server() as server:
+            repo = server.workspace_root / "projects" / "review"
+            repo.mkdir(parents=True)
+            subprocess.run(["git", "init", "-b", "main", str(repo)], capture_output=True, check=True)
+            query = {"path": "projects/review", "file": "a[1].txt", "scope": "unstaged"}
+            file = repo / query["file"]
+            file.write_text("first\n")
+            endpoint = "/api/workspace/git/diff"
+            self.assertIn("+first", server.get_json(endpoint, query)[1]["patch"])
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            file.write_text("second\n")
+            self.assertIn("-first\n+second", server.get_json(endpoint, query)[1]["patch"])
+            staged = server.get_json(endpoint, {**query, "scope": "staged"})[1]["patch"]
+            self.assertIn("+first", staged)
+            self.assertNotIn("second", staged)
+            file.unlink()
+            self.assertIn("-first", server.get_json(endpoint, query)[1]["patch"])
+            (repo / "link").symlink_to(repo.parent)
+            for name in ("link", "../other", "unknown"):
+                with self.assertRaises(HTTPError) as error:
+                    server.get_json(endpoint, {**query, "file": name})
+                self.assertEqual(error.exception.code, 400)
+
     def test_workspace_git_index_branch_and_history_operations(self):
         with contract_server() as server:
             repo = server.workspace_root / "projects" / "git-workflows"

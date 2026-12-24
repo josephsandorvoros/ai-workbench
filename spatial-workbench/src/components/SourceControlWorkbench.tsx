@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { compatClient, type GitHostConnection, type WorkspaceGitCommit, type WorkspaceGitOperation, type WorkspaceGitRepository, type WorkspaceGitStatus, type WorkspaceGitTag } from "../api/compatClient";
 import { Icon } from "./Icon";
+import { GitDiff } from "./GitDiff";
 
 function isLikelySecretPath(path: string) {
   const name = path.split("/").at(-1)?.toLowerCase() || "";
@@ -12,7 +13,10 @@ function changedPaths(status: WorkspaceGitStatus) {
   return status.changes.flatMap((change) => [change.path, ...(change.related_path ? [change.related_path] : [])]);
 }
 
-export function SourceControlWorkbench({ active, initialPath, onOpenProjects, onOpenGitCredentials }: {
+export function SourceControlWorkbench({ active, initialPath, reviewRequest, onRepositoryChange, onOpenProjects, onOpenFile, onOpenGitCredentials }: {
+  onOpenFile: (path: string) => void;
+  reviewRequest: { path: string } | null;
+  onRepositoryChange: (path: string) => void;
   active: boolean;
   initialPath: string;
   onOpenProjects: () => void;
@@ -24,6 +28,8 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
   const [repositoryLoadError, setRepositoryLoadError] = useState("");
   const [repositoryPath, setRepositoryPath] = useState("");
   const [status, setStatus] = useState<WorkspaceGitStatus | null>(null);
+  const [reviewPath, setReviewPath] = useState("");
+  const review = status?.changes.find(change => change.path === reviewPath);
   const [statusBusy, setStatusBusy] = useState(false);
   const [gitHosts, setGitHosts] = useState<GitHostConnection[]>([]);
   const [operationBusy, setOperationBusy] = useState(false);
@@ -41,12 +47,13 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
   const [tagsMessage, setTagsMessage] = useState("");
   const [releaseTagName, setReleaseTagName] = useState("");
   const [releaseTagMessage, setReleaseTagMessage] = useState("");
+  const requestVersion = useRef(0);
 
   useEffect(() => {
     if (!active) return;
-    void loadRepositories(initialPath);
+    void loadRepositories(initialPath, reviewRequest?.path);
     void loadGitHosts();
-  }, [active, initialPath]);
+  }, [active, initialPath, reviewRequest]);
 
   async function loadGitHosts() {
     try {
@@ -70,7 +77,10 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
     }
   }
 
-  async function loadStatus(path = repositoryPath.trim()): Promise<boolean> {
+  async function loadStatus(path = repositoryPath.trim(), requestedFile?: string, discoveryVersion?: number): Promise<boolean> {
+    const version = discoveryVersion ?? ++requestVersion.current;
+    const keepReview = discoveryVersion !== undefined && !requestedFile && path === status?.path;
+    if (!keepReview) setReviewPath("");
     if (!path) {
       setMessage("Select a repository to inspect its changes.");
       return false;
@@ -79,9 +89,18 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
     setMessage("");
     try {
       const result = await compatClient.getWorkspaceGitStatus(path);
+      if (version !== requestVersion.current) return false;
+      if (requestedFile) {
+        const changed = result.status.changes.find(item => `${result.status.path}/${item.path}` === requestedFile);
+        if (changed) setReviewPath(changed.path);
+        else setMessage(`No current Git change for ${requestedFile}. The chat records an earlier write.`);
+      }
       setStatus(result.status);
       setRepositoryPath(result.status.path);
-      setSelectedPaths(new Set());
+      if (!keepReview || status.branch !== result.status.branch || JSON.stringify(status.changes) !== JSON.stringify(result.status.changes)) {
+        setSelectedPaths(new Set());
+        if (keepReview) setReviewPath("");
+      }
       setSelectedBranch(result.status.branch);
       setAuthorName((current) => current || result.status.author_name);
       setAuthorEmail((current) => current || result.status.author_email);
@@ -89,34 +108,39 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
       void loadTags(result.status.path);
       return true;
     } catch (error) {
+      if (version !== requestVersion.current) return false;
       setStatus(null);
       setHistory([]);
       setTags([]);
       setMessage(`Could not load Git status: ${error}`);
       return false;
     } finally {
-      setStatusBusy(false);
+      if (version === requestVersion.current) setStatusBusy(false);
     }
   }
 
-  async function loadRepositories(preferredPath = "") {
+  async function loadRepositories(preferredPath = "", requestedFile?: string) {
+    const version = ++requestVersion.current;
+    setStatusBusy(false);
     setRepositoriesBusy(true);
     setRepositoriesLoaded(false);
     setRepositoryLoadError("");
     setMessage("");
     try {
       const result = await compatClient.getWorkspaceGitRepositories();
+      if (version !== requestVersion.current) return;
       setRepositories(result.repositories);
       const preferred = preferredPath.trim().replace(/\/+$/, "");
       const selectedRepository = result.repositories
         .filter((repository) => preferred === repository.path || preferred.startsWith(`${repository.path}/`))
         .sort((left, right) => right.path.length - left.path.length)[0]
-        ?? result.repositories.find((repository) => repository.path === repositoryPath)
+        ?? (!requestedFile && result.repositories.find((repository) => repository.path === repositoryPath))
         ?? null;
       if (selectedRepository) {
         setRepositoryPath(selectedRepository.path);
-        void loadStatus(selectedRepository.path);
+        void loadStatus(selectedRepository.path, requestedFile, version);
       } else {
+        if (requestedFile) setMessage(`No workspace Git repository found for ${requestedFile}.`);
         setRepositoryPath("");
         setStatus(null);
         setHistory([]);
@@ -125,14 +149,17 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
         setTagsMessage("");
       }
     } catch (error) {
+      if (version !== requestVersion.current) return;
       setRepositories([]);
       setRepositoryPath("");
       setStatus(null);
       setRepositoryLoadError(String(error));
       setMessage(`Could not load Git repositories: ${error}`);
     } finally {
-      setRepositoriesBusy(false);
-      setRepositoriesLoaded(true);
+      if (version === requestVersion.current) {
+        setRepositoriesBusy(false);
+        setRepositoriesLoaded(true);
+      }
     }
   }
 
@@ -286,7 +313,10 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
   const stagedSensitivePaths = stagedChanges.flatMap((change) => [change.path, ...(change.related_path ? [change.related_path] : [])]).filter(isLikelySecretPath);
 
   return (
-    <section className="source-control-workbench" aria-label="Source Control">
+    <>
+    {review && status && <GitDiff key={`${status.path}/${review.path}:${review.status}`} repo={status.path} change={review}
+      onClose={() => setReviewPath("")} onOpen={() => onOpenFile(`${status.path}/${review.path}`)} />}
+    <section className="source-control-workbench" aria-label="Source Control" hidden={!!review}>
       <header className="source-control-header">
         <div>
           <p className="eyebrow">Repository workspace</p>
@@ -302,13 +332,14 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
               value={repositoryPath}
               onChange={(event) => {
                 const path = event.target.value;
+                onRepositoryChange(path);
                 setRepositoryPath(path);
                 setStatus(null);
                 setHistory([]);
                 setMessage("");
                 if (path) void loadStatus(path);
               }}
-              disabled={repositoriesBusy || repositories.length === 0}
+              disabled={repositoriesBusy || statusBusy || operationBusy || repositories.length === 0}
             >
               <option value="">{repositoriesBusy ? "Loading repositories..." : "Select a repository"}</option>
               {repositories.map((repository) => (
@@ -433,23 +464,22 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
                   <ul className="source-control-change-list">
                     {status.changes.map((change) => (
                       <li key={`${change.path}:${change.related_path || ""}`}>
-                        <label>
                           <input
                             type="checkbox"
+                            aria-label={`Select ${change.path}`}
                             checked={selectedPaths.has(change.path)}
                             onChange={(event) => setChangeSelected(change, event.target.checked)}
                             disabled={change.conflicted}
                           />
                           <span className="source-control-status-code">{change.status}</span>
-                          <span className="source-control-change-path">
+                          <button className="source-control-change-path" type="button" onClick={() => setReviewPath(change.path)}>
                             <span>{change.path}</span>
                             {change.related_path && <small>from {change.related_path}</small>}
                             {change.conflicted && <small className="source-control-conflict">conflict</small>}
-                          </span>
+                          </button>
                           <span className="source-control-change-state">
                             {change.staged && change.unstaged ? "staged + modified" : change.staged ? "staged" : "modified"}
                           </span>
-                        </label>
                       </li>
                     ))}
                   </ul>
@@ -615,5 +645,6 @@ export function SourceControlWorkbench({ active, initialPath, onOpenProjects, on
       )}
       {message && <p className={`source-control-message ${message.startsWith("Could not") || message.startsWith("Git ") ? "error" : ""}`} role="status">{message}</p>}
     </section>
+    </>
   );
 }

@@ -16,6 +16,60 @@ export interface HermesLiveTool {
   args: string;
   status: "running" | "done" | "error";
   output?: string;
+  writes?: ToolWrite[];
+}
+
+export interface ToolWrite {
+  path: string;
+  action: "Edited" | "Created" | "Deleted" | "Wrote";
+  added?: number;
+  removed?: number;
+}
+
+function reportedWrites(name: string, result: Record<string, unknown>): ToolWrite[] {
+  if (result.no_change || !["patch", "write_file", "edit_file", "edit_code_file", "write_code_file"].includes(name)) return [];
+  const writes = new Map<string, ToolWrite>();
+  function add(paths: unknown, action: ToolWrite["action"]) {
+    if (!Array.isArray(paths)) return;
+    for (const path of paths) {
+      if (typeof path === "string" && path) writes.set(path, { path, action });
+    }
+  }
+  const action = name.startsWith("write") ? "Wrote" : "Edited";
+  add(result.files_modified, action);
+  add(result.files_created, "Created");
+  add(result.files_deleted, "Deleted");
+  if (!writes.size && (result.success === true || typeof result.bytes_written === "number")) {
+    add([result.resolved_path || result.path], action);
+  }
+  const files = [...writes.values()];
+  // Only count complete unified hunks for a single file, never the repo-wide diff.
+  if (files.length === 1 && typeof result.diff === "string") {
+    let added = 0, removed = 0, before = 0, after = 0;
+    for (const line of result.diff.split("\n")) {
+      const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+      if (hunk) {
+        if (before || after) return files;
+        before = Number(hunk[1] ?? 1);
+        after = Number(hunk[2] ?? 1);
+      } else if (before || after) {
+        if (line.startsWith("+")) { added++; after--; }
+        else if (line.startsWith("-")) { removed++; before--; }
+        else if (line.startsWith(" ")) { before--; after--; }
+        else if (!line.startsWith("\\")) return files;
+      }
+    }
+    if (!before && !after && (added || removed)) Object.assign(files[0], { added, removed });
+  }
+  return files;
+}
+
+export function projectWritePath(path: string, workspaceRoot?: string): string | undefined {
+  const root = workspaceRoot?.replace(/\/+$/, "");
+  const relative = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path.replace(/^\.\//, "");
+  const parts = relative.split("/");
+  return parts[0] === "projects" && parts.length >= 3 && !parts.some(part => !part || part === "." || part === ".." || part === ".git")
+    ? relative : undefined;
 }
 
 export interface HermesLiveApproval {
@@ -181,10 +235,12 @@ export function applyHermesEvent(turn: HermesLiveTurn, event: HermesLiveEvent): 
         || (typeof result.exit_code === "number" && result.exit_code !== 0);
       const output = clip(str(p.summary) || str(result.error) || str(p.result_text) || stringify(p.result));
       const status: HermesLiveTool["status"] = failed ? "error" : "done";
-      const known = turn.tools.some((tool) => tool.id === id);
-      const tools = known
-        ? turn.tools.map((tool) => (tool.id === id ? { ...tool, status, output } : tool))
-        : [...turn.tools, { id, name: str(p.name) || "tool", args: stringify(p.args), status, output }];
+      const previous = turn.tools.find(tool => tool.id === id);
+      const name = previous?.name || str(p.name) || "tool";
+      const writes = failed ? [] : reportedWrites(name, result);
+      const completed = { id, name, args: previous?.args || stringify(p.args), status, output,
+        ...(writes.length ? { writes } : {}) };
+      const tools = previous ? turn.tools.map(tool => tool.id === id ? completed : tool) : [...turn.tools, completed];
       return { ...turn, tools };
     }
     case "approval.request": {

@@ -1,8 +1,16 @@
 ## Browse and open files
 
+Use **Files**, **Changes** and **Terminal** in the Canvas header to switch views beside the same chat. Changes opens Source Control. Terminal keeps its own session: switching views neither starts a shell nor changes its directory. Check the working directory before running commands.
+
 Open **Projects**. The file tree stays rooted in the workspace; expand folders, including `artifacts/` and `jobs/`, to browse their contents. The file tree refreshes automatically without reloading the page or resetting chat. Paths belong to the agent host or its mounted workspace, not your desktop computer.
 
 Opening or switching files keeps the file tree visible and folders expanded. **Focus file** hides the tree only when you choose it; **Browse files** brings it back.
+
+Expand a repository under `projects/` or open one of its files to see the repository, branch and changed-file count. Select the count to open **Source Control**. The activity bar badge tracks that repository while you work elsewhere. Local status refreshes every five seconds while the browser tab is visible, without fetching from a remote. Use **Refresh** to rediscover repositories or **Retry** if Git is unavailable.
+
+The tree shows counts for folders and marks files modified (`M`), added (`A`), renamed (`R`), untracked (`?`) or conflicted (`!`). **Changed only** lists repository-relative paths, including deleted files (`D`) and both names of a rename. Clear the filter to return to the expanded tree. Counts include everyone's changes on disk, not unsaved buffers or just the agent's edits.
+
+Click a tree status marker, a **Changed only** row or a filename in Source Control to review a read-only Git patch. **Unstaged** compares the index with disk; **Staged** compares HEAD with the index. Both are available for partially staged files. Use **Refresh diff** for a new snapshot. **Back to changes** closes the patch without changing your selection or editor buffer. In Projects, use **Open file** to edit an existing file. In Source Control, use checkboxes to select files independently of review.
 
 HTML and Markdown open in a rendered **View**; use **Edit** for their source. JSON has a formatted read-only view and an explicit **Format JSON** action in Edit mode. Images have Fit/Actual size controls. PDFs, audio, and video use browser-supported previews; unsupported or oversized files remain downloadable.
 

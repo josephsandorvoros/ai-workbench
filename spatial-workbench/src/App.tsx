@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react"
 import { detectRuntimeMode, getCapabilityView } from "./api/capabilityRegistry";
 import { compatClient, type AppConfig, type CanvasDocument, type CapabilityState, type NodeStats, type StatsSourceResponse } from "./api/compatClient";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
+import { useProjectGit } from "./components/useProjectGit";
 import { GitCredentialsDialog } from "./components/GitCredentialsDialog";
 import { SourceControlWorkbench } from "./components/SourceControlWorkbench";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -418,6 +419,15 @@ export function App() {
   const [monitorError, setMonitorError] = useState("");
   const [retry, setRetry] = useState(0);
   const [sourceControlPath, setSourceControlPath] = useState("");
+  const [reviewRequest, setReviewRequest] = useState<{ path: string } | null>(null);
+  const git = useProjectGit();
+  const writeCount = hermesActivity.turn?.tools.filter(tool => tool.writes?.length).length ?? 0;
+  useEffect(() => {
+    if (!git.root || (hermesActivity.running && !writeCount)) return;
+    const timer = window.setTimeout(git.refreshStatus, 300);
+    return () => window.clearTimeout(timer);
+  }, [writeCount, hermesActivity.running]);
+  const gitSummary = git.error || (git.status ? `${git.status.path}: ${git.changes.size} changed` : "");
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [updates, setUpdates] = useState<UpdatesStatus | null>(null);
   const refreshUpdates = useCallback((force = false) => {
@@ -664,10 +674,19 @@ export function App() {
     return () => window.removeEventListener("popstate", restore);
   }, [mobileChat, showWorkspace]);
 
-  function selectWorkspaceTab(tab: WorkspaceTab) {
+  function selectWorkspaceTab(tab: WorkspaceTab, repository = git.root) {
     if (mobileChat) return;
+    if (tab === "source-control") {
+      setReviewRequest(null);
+      setSourceControlPath(repository ?? "");
+    }
     pushWorkspace(tab);
     showWorkspace(tab);
+  }
+
+  function openProjectFile(path: string) {
+    setProjectFileRequest(current => ({ path, request: (current?.request ?? 0) + 1 }));
+    selectWorkspaceTab("project");
   }
 
   type Notice = Pick<CanvasDocument, "id" | "title" | "chat_id">;
@@ -764,11 +783,6 @@ export function App() {
     pushWorkspace(null);
     showWorkspace(null);
     canvasTriggerRef.current?.focus();
-  }
-
-  function openSourceControl(path: string) {
-    setSourceControlPath(path);
-    selectWorkspaceTab("source-control");
   }
 
   const statsSource = "AI node monitor";
@@ -884,13 +898,15 @@ export function App() {
                 aria-label={tab.label}
                 className={`activity-btn ${canvasOpen && activeWorkspaceTab === tab.id ? "active" : ""}`}
                 onClick={() => selectWorkspaceTab(tab.id)}
-                title={tab.label}
+                title={tab.id === "source-control" && gitSummary ? gitSummary : tab.label}
                 type="button"
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d={tab.icon} />
                 </svg>
                 <span>{tab.label}</span>
+                {tab.id === "source-control" && (git.error || git.changes.size > 0) &&
+                  <b className="git-count">{git.error ? "!" : git.changes.size}</b>}
               </button>
             </div>
           ))}
@@ -900,6 +916,13 @@ export function App() {
 
         <section className="conversation-stage" aria-label="Conversation">
           <AgentChat onActiveSessionChange={setActiveChatId} onHermesActivityChange={setHermesActivity}
+            workspaceRoot={config?.workspace_root}
+            repository={showCanvas && (activeWorkspaceTab === "project" || activeWorkspaceTab === "source-control") ? git.status ?? undefined : undefined}
+            onReviewFile={mobileChat ? undefined : path => {
+              git.select(path);
+              selectWorkspaceTab("source-control", path);
+              setReviewRequest({ path });
+            }}
             onSetup={() => selectWorkspaceTab("settings")}
             onRetryServices={() => setRetry((n) => n + 1)}
             canvasSyncError={[configError, !mobileChat && monitorError, canvasSyncError].filter(Boolean).join(" ")}
@@ -961,9 +984,17 @@ export function App() {
           />
           <header className="canvas-header">
             <div className="canvas-header-main">
-              <span className="canvas-heading">{activeWorkspaceTab === "documents" || activeWorkspaceTab === "project"
-                ? "Canvas"
-                : workspaceTabs.find((item) => item.id === activeWorkspaceTab)?.label}</span>
+              {["project", "source-control", "terminal"].includes(activeWorkspaceTab) ?
+                <nav className="project-tabs" aria-label="Project tools">
+                  {(["project", "source-control", "terminal"] as const).map(tab =>
+                    <button type="button" key={tab} aria-current={tab === activeWorkspaceTab ? "page" : undefined}
+                      onClick={() => { if (tab !== activeWorkspaceTab) selectWorkspaceTab(tab); }}>
+                      {tab === "project" ? "Files" : tab === "source-control" ? "Changes" : "Terminal"}
+                      {tab === "source-control" && git.changes.size > 0 && <small>{git.changes.size}</small>}
+                    </button>)}
+                </nav>
+                : <span className="canvas-heading">{activeWorkspaceTab === "documents"
+                  ? "Canvas" : workspaceTabs.find((item) => item.id === activeWorkspaceTab)?.label}</span>}
               <div ref={setCanvasHeaderSlot} className="canvas-header-slot" hidden={activeWorkspaceTab !== "documents" && activeWorkspaceTab !== "project"} />
             </div>
             <div className="canvas-actions">
@@ -992,17 +1023,15 @@ export function App() {
                   selectWorkspaceTab("project");
                 }}
                 onOpenDocuments={() => selectWorkspaceTab("documents")}
-                onOpenProjectFile={(path) => {
-                  setProjectFileRequest((current) => ({ path, request: (current?.request ?? 0) + 1 }));
-                  selectWorkspaceTab("project");
-                }}
+                onOpenProjectFile={openProjectFile}
                 projectContent={<ProjectWorkspace
+                  git={git}
                   chatId={activeChatId}
                   focusPath={projectFocus?.path}
                   focusRequest={projectFocus?.request}
                   openFileRequest={projectFileRequest}
                   browseRequest={projectBrowseRequest}
-                  onOpenSourceControl={openSourceControl}
+                  onOpenSourceControl={(path) => selectWorkspaceTab("source-control", path)}
                   onOpenGitCredentials={() => setGitCredentialsOpen(true)}
                   onContextChange={setProjectContext}
                 />}
@@ -1025,6 +1054,9 @@ export function App() {
               {visitedTabs.includes("source-control") && <SourceControlWorkbench
                 active={showCanvas && activeWorkspaceTab === "source-control"}
                 initialPath={sourceControlPath}
+                reviewRequest={reviewRequest}
+                onOpenFile={openProjectFile}
+                onRepositoryChange={git.select}
                 onOpenProjects={() => selectWorkspaceTab("project")}
                 onOpenGitCredentials={() => setGitCredentialsOpen(true)}
               />}
@@ -1069,6 +1101,9 @@ export function App() {
               role="region"
               aria-label="Terminal"
             >
+              {hermesActivity.turn?.approvals.length ? <div className="terminal-approval" role="status">
+                Waiting for approval in chat · {hermesActivity.turn.approvals[0].command || hermesActivity.turn.approvals[0].toolName}
+              </div> : null}
               {visitedTabs.includes("terminal") && <TerminalWorkbench
                 active={showCanvas && activeWorkspaceTab === "terminal"}
                 updates={updates}

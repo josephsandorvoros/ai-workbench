@@ -11,6 +11,8 @@ import { CollabHint } from "./CollabHint";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 import { ImageEditor } from "./ImageEditor";
+import { gitMarker, type useProjectGit } from "./useProjectGit";
+import { GitDiff } from "./GitDiff";
 
 type WorkspaceStatus = CapabilityState | "idle";
 type AppPreviewRef = Pick<AppPreviewSession, "session_id" | "path" | "port" | "view_url">;
@@ -69,7 +71,8 @@ function statusToCapability(status: WorkspaceStatus): CapabilityState {
   return status;
 }
 
-export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, browseRequest, chatId, onOpenSourceControl, onOpenGitCredentials, onContextChange }: {
+export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest, browseRequest, chatId, onOpenSourceControl, onOpenGitCredentials, onContextChange }: {
+  git: ReturnType<typeof useProjectGit>;
   focusPath?: string;
   focusRequest?: number;
   openFileRequest?: { path: string; request: number } | null;
@@ -81,6 +84,13 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
 }) {
   const agentProvider = useAgentProvider();
   const [currentPath, setCurrentPath] = useState("");
+  const [filteredRepo, setFilteredRepo] = useState("");
+  const [reviewPath, setReviewPath] = useState("");
+  const review = git.changes.get(reviewPath);
+  useEffect(() => {
+    if (!review) setReviewPath("");
+  }, [review]);
+  const changedOnly = !!git.status && filteredRepo === git.root;
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
   const [treeEntries, setTreeEntries] = useState<Record<string, WorkspaceEntry[]>>({});
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set([""]));
@@ -448,6 +458,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
         gitPreview.path, gitPreview.branch, gitPreview.inventory_hash, gitConfirmFiles,
       );
       setGitSetupMessage(`Initialized ${result.path} on ${result.branch}. ${result.commit}`);
+      git.select(result.path);
+      git.refresh();
       setGitPreview(null);
       setGitConfirmFiles(false);
       await loadTree(currentPath);
@@ -467,6 +479,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
     try {
       const result = await compatClient.cloneWorkspaceGit(gitCloneUrl.trim(), gitClonePath.trim());
       setGitCloneMessage(`Cloned ${result.path} on ${result.branch}.`);
+      git.select(result.path);
+      git.refresh();
       setCurrentPath("projects");
       await loadTree("projects");
     } catch (error) {
@@ -477,6 +491,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
   }
 
   async function toggleDirectory(path: string) {
+    git.select(path);
     if (expandedPaths.has(path)) {
       setExpandedPaths((current) => {
         const next = new Set(current);
@@ -497,6 +512,13 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
       }
     }
     setExpandedPaths((current) => new Set(current).add(path));
+  }
+
+  function changeMarker(path: string) {
+    const change = git.changes.get(path);
+    if (!change) return null;
+    const [code, label] = gitMarker(change);
+    return <b className="git-marker" data-code={code} title={label} aria-label={label}>{code}</b>;
   }
 
   function renderTree(path: string, items: WorkspaceEntry[], depth = 0): React.ReactNode {
@@ -520,8 +542,13 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
                 <Icon name={entry.is_dir ? (expanded ? "folder-open" : "folder") : "file"} size={15} />
               </span>
               <span className="project-tree-name">{entry.name}</span>
-              {!entry.is_dir ? <small>{formatBytes(entry.size_bytes)}</small> : null}
+              {entry.is_dir && git.folders.has(entry.path)
+                ? <small title="Changed files">{git.folders.get(entry.path)} changed</small>
+                : !entry.is_dir && !git.changes.has(entry.path) && <small>{formatBytes(entry.size_bytes)}</small>}
             </button>
+            {git.changes.has(entry.path) && <button type="button" className="git-tree-diff"
+              title={`Review changes to ${entry.name}`} aria-label={`Review changes to ${entry.name}`}
+              onClick={() => setReviewPath(entry.path)}>{changeMarker(entry.path)}</button>}
             <button
               className="project-tree-download"
               type="button"
@@ -561,6 +588,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
         ? await compatClient.readWorkspaceFile(path)
         : { ...await compatClient.getWorkspaceFileStatus(path), content: "" };
       if (sequence !== openSequence.current) return false;
+      setReviewPath("");
+      git.select(result.path);
       setOpenFile({
         path: result.path,
         content: result.content || "",
@@ -747,6 +776,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
       await compatClient.restoreWorkspaceFile(openFile.path, versionId, openFile.modifiedTs, openFile.sizeBytes);
       const restored = await compatClient.readWorkspaceFile(openFile.path);
       setOpenFile({ path: restored.path, content: restored.content, modifiedTs: restored.modified_ts, sizeBytes: restored.size_bytes });
+      git.refreshStatus();
       setEditorContent(restored.content);
       setDirty(false);
       setConflictState("current");
@@ -805,6 +835,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
       setDiffBaseline(null);
       setStatus("available");
       setMessage(`Saved ${result.path} (${formatBytes(result.size_bytes)}). Backup created by companion API.`);
+      git.refreshStatus();
       await refreshDirectory(parentPath(result.path));
     } catch (error) {
       setStatus("error");
@@ -819,7 +850,11 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
   }, []);
 
   useEffect(() => {
-    if (!openFileRequest || openFileRequest.path === openFile?.path) return;
+    if (!openFileRequest) return;
+    if (openFileRequest.path === openFile?.path) {
+      setReviewPath("");
+      return;
+    }
     void openWorkspaceFile(openFileRequest.path);
   }, [openFileRequest]);
 
@@ -829,6 +864,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
 
   useEffect(() => {
     if (!focusPath) return;
+    git.select(focusPath);
     setShowBrowser(true);
     let cancelled = false;
     let frame = 0;
@@ -859,7 +895,7 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
     }
     void expandFocusedFolder();
     return () => { cancelled = true; window.cancelAnimationFrame(frame); };
-  }, [focusPath, focusRequest]);
+  }, [focusPath, focusRequest, git.select]);
 
   useEffect(() => {
     let cancelled = false;
@@ -955,9 +991,14 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
       <div className="workspace-section-header">
         <div>
           <h2>Projects</h2>
+          {git.error ? <button className="btn secondary small" title={git.error} onClick={git.refresh}>Git unavailable · Retry</button>
+            : git.status && <button type="button" className="btn secondary small git-summary" title={git.status.path}
+              onClick={() => onOpenSourceControl(git.root ?? currentPath)}>
+              <Icon name="branch" size={14} /> {git.status.path.split("/").pop()} · {git.status.branch || "detached HEAD"} · {git.changes.size} changed
+            </button>}
         </div>
         <div className="project-header-actions">
-          <button className="btn secondary small" type="button" onClick={() => setShowBrowser((visible) => !visible)}>{showBrowser ? "Focus file" : "Browse files"}</button>
+          {!review && <button className="btn secondary small" type="button" onClick={() => setShowBrowser((visible) => !visible)}>{showBrowser ? "Focus file" : "Browse files"}</button>}
           {terminalAuthRequired && <button className="btn secondary small" type="button" onClick={() => {
             setTerminalTokenDraft("");
             setTokenSetupOpen((open) => !open);
@@ -991,8 +1032,8 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
         </form>
       </dialog>
 
-      <div className={`project-workspace-grid${showBrowser ? "" : " editor-focused"}`}>
-        <aside className="project-browser" aria-label="Project file browser" hidden={!showBrowser}>
+      <div className={`project-workspace-grid${showBrowser && !review ? "" : " editor-focused"}`}>
+        <aside className="project-browser" aria-label="Project file browser" hidden={!showBrowser || !!review}>
           <div className="project-browser-toolbar">
             <button className="btn secondary small" type="button" onClick={() => { setCreatingFolder(!creatingFolder); setCreatingFile(false); setNewFolderName(""); }} disabled={creatingFileBusy}>
               <Icon name="folder" size={14} /> New folder
@@ -1003,14 +1044,14 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
               setNewFileName("");
               setNewFileError("");
             }} disabled={creatingFileBusy}><Icon name="file" size={14} /> New file</button>
-            <button className="btn secondary small" type="button" title="Refresh folder" aria-label="Refresh folder" onClick={() => void loadTree(currentPath)}><Icon name="refresh" size={14} /> Refresh</button>
+            <button className="btn secondary small" type="button" title="Refresh folder" aria-label="Refresh folder" onClick={() => { git.refresh(); void loadTree(currentPath); }}><Icon name="refresh" size={14} /> Refresh</button>
             <button className="btn secondary small" type="button" title="Import file" aria-label="Import file" onClick={() => importFileInput.current?.click()}><Icon name="upload" size={14} /> Import file</button>
             <input ref={importFileInput} type="file" hidden onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void importFile(file);
               event.currentTarget.value = "";
             }} />
-            <button className="btn secondary small" type="button" onClick={() => onOpenSourceControl(currentPath)}>
+            <button className="btn secondary small" type="button" onClick={() => onOpenSourceControl(git.root ?? currentPath)}>
               <Icon name="branch" size={14} /> Source Control
             </button>
             <button className="btn secondary small" type="button" onClick={() => setGitCloneOpen(!gitCloneOpen)}>Clone Git repo</button>
@@ -1067,8 +1108,16 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
             </form>
             {gitCloneMessage && <p className={gitCloneMessage.startsWith("Clone failed") ? "jobs-error" : "project-git-success"} role="status">{gitCloneMessage}</p>}
           </div>}
+          {git.status && <label className="git-filter"><input type="checkbox" checked={changedOnly}
+            onChange={event => setFilteredRepo(event.target.checked ? git.root ?? "" : "")} /> Changed only</label>}
           <div ref={fileTree} className="project-tree" role="tree" aria-label="Files and folders">
-            {entries.length === 0 ? (
+            {changedOnly ? (git.changes.size ? [...git.changes].map(([path, change]) => {
+              const name = change.related_path ? `${change.related_path} → ${change.path}` : change.path;
+              return <button key={path} type="button" className={`project-tree-row git-change ${(reviewPath || openFile?.path) === path ? "selected" : ""}`}
+                title={`Review ${name}`} onClick={() => setReviewPath(path)}>
+                <span className="project-tree-name">{name}</span>{changeMarker(path)}
+              </button>;
+            }) : <p className="muted">No changed files.</p>) : entries.length === 0 ? (
               <p className="muted">No workspace entries loaded.</p>
             ) : (
               renderTree(currentPath, entries)
@@ -1076,10 +1125,16 @@ export function ProjectWorkspace({ focusPath, focusRequest, openFileRequest, bro
           </div>
         </aside>
 
-        <section className="monaco-shell" aria-label="Monaco editor">
+        {review && git.root && <GitDiff key={`${reviewPath}:${review.status}`} repo={git.root} change={review}
+          onClose={() => setReviewPath("")}
+          onOpen={() => {
+            if (openFile?.path === reviewPath) setReviewPath("");
+            else void openWorkspaceFile(reviewPath);
+          }} />}
+        <section className="monaco-shell" hidden={!!review} aria-label="Monaco editor">
           <div className="monaco-header">
             <div>
-              <h3>{openFile?.path || "No file open"}{dirty ? " *" : ""}</h3>
+              <h3>{openFile?.path || "No file open"}{dirty ? " *" : ""} {openFile && changeMarker(openFile.path)}</h3>
               <p>{openFile ? `${editable ? editorLanguage : fileKind} · ${formatBytes(openFile.sizeBytes)}${editable ? ` · ${dirty ? "unsaved" : "saved"}` : ""}` : "Select a file from the explorer."}</p>
             </div>
             <div className="monaco-actions">
