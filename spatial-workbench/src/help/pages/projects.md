@@ -6,7 +6,9 @@ Open **Projects**. The file tree stays rooted in the workspace; expand folders, 
 
 Opening or switching files keeps the file tree visible and folders expanded. **Focus file** hides the tree only when you choose it; **Browse files** brings it back.
 
-Expand a repository under `projects/` or open one of its files to see the repository, branch and changed-file count. Select the count to open **Source Control**. The activity bar badge tracks that repository while you work elsewhere. Local status refreshes every five seconds while the browser tab is visible, without fetching from a remote. Use **Refresh** to rediscover repositories or **Retry** if Git is unavailable.
+When Files opens, a purple dot marks each changed file and every folder above it, including collapsed `projects/`. Before you select a repository, **Changed only** shows changes across projects, prefixed by repository name. Expand a repository or open a file to scope the filter and header count to that repository. Other projects keep their dots. Select the branch and count to open **Source Control**.
+
+The activity bar badge tracks the selected repository while you work elsewhere. Local status refreshes every five seconds for the current selection, without fetching from a remote. While Files is open, other repositories refresh every 30 seconds. Use **Refresh** to rediscover repositories or **Retry** if Git is unavailable.
 
 The tree shows counts for folders and marks files modified (`M`), added (`A`), renamed (`R`), untracked (`?`) or conflicted (`!`). **Changed only** lists repository-relative paths, including deleted files (`D`) and both names of a rename. Clear the filter to return to the expanded tree. Counts include everyone's changes on disk, not unsaved buffers or just the agent's edits.
 

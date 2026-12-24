@@ -44,12 +44,12 @@ printf '%s' "$GHCR_TOKEN" | skopeo login --authfile "$REGISTRY_AUTH_FILE" \
     --username josephsandorvoros --password-stdin ghcr.io
 
 for name in spatial-workbench-agent spatial-workbench-web spatial-workbench-sandbox spatial-workbench-worker; do
-    skopeo copy --all --preserve-digests \
+    skopeo copy --retry-times 3 --all --preserve-digests \
         "docker://$source_prefix/$name:$version" "docker://$destination_prefix/$name:$version"
 done
 
 for name in spatial-workbench-agent spatial-workbench-web spatial-workbench-sandbox spatial-workbench-worker; do
-    skopeo copy --all --preserve-digests \
+    skopeo copy --retry-times 3 --all --preserve-digests \
         "docker://$destination_prefix/$name:$version" "docker://$destination_prefix/$name:latest"
 done
 

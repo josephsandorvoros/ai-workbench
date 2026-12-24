@@ -84,13 +84,12 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
 }) {
   const agentProvider = useAgentProvider();
   const [currentPath, setCurrentPath] = useState("");
-  const [filteredRepo, setFilteredRepo] = useState("");
+  const [changedOnly, setChangedOnly] = useState(false);
   const [reviewPath, setReviewPath] = useState("");
-  const review = git.changes.get(reviewPath);
+  const review = git.allChanges.get(reviewPath);
   useEffect(() => {
     if (!review) setReviewPath("");
   }, [review]);
-  const changedOnly = !!git.status && filteredRepo === git.root;
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
   const [treeEntries, setTreeEntries] = useState<Record<string, WorkspaceEntry[]>>({});
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set([""]));
@@ -515,7 +514,7 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
   }
 
   function changeMarker(path: string) {
-    const change = git.changes.get(path);
+    const change = git.allChanges.get(path);
     if (!change) return null;
     const [code, label] = gitMarker(change);
     return <b className="git-marker" data-code={code} title={label} aria-label={label}>{code}</b>;
@@ -524,6 +523,7 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
   function renderTree(path: string, items: WorkspaceEntry[], depth = 0): React.ReactNode {
     return items.map((entry) => {
       const expanded = expandedPaths.has(entry.path);
+      const changed = git.folders.has(entry.path) || git.allChanges.has(entry.path);
       return (
         <div className="project-tree-node" key={entry.path}>
           <div className="project-tree-row-wrap">
@@ -537,16 +537,18 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
             >
               <span className="project-tree-chevron" aria-hidden="true">
                 {entry.is_dir ? <Icon name={expanded ? "chevron-down" : "chevron-right"} size={12} /> : null}
+                {changed && <span className="git-tree-dot" />}
               </span>
               <span className="project-tree-icon" aria-hidden="true">
                 <Icon name={entry.is_dir ? (expanded ? "folder-open" : "folder") : "file"} size={15} />
               </span>
               <span className="project-tree-name">{entry.name}</span>
-              {entry.is_dir && git.folders.has(entry.path)
+              {git.errors.has(entry.path) ? <small title={git.errors.get(entry.path)}>Git unavailable</small>
+                : entry.is_dir && git.folders.has(entry.path)
                 ? <small title="Changed files">{git.folders.get(entry.path)} changed</small>
-                : !entry.is_dir && !git.changes.has(entry.path) && <small>{formatBytes(entry.size_bytes)}</small>}
+                : !entry.is_dir && !changed && <small>{formatBytes(entry.size_bytes)}</small>}
             </button>
-            {git.changes.has(entry.path) && <button type="button" className="git-tree-diff"
+            {git.allChanges.has(entry.path) && <button type="button" className="git-tree-diff"
               title={`Review changes to ${entry.name}`} aria-label={`Review changes to ${entry.name}`}
               onClick={() => setReviewPath(entry.path)}>{changeMarker(entry.path)}</button>}
             <button
@@ -992,9 +994,13 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
         <div>
           <h2>Projects</h2>
           {git.error ? <button className="btn secondary small" title={git.error} onClick={git.refresh}>Git unavailable · Retry</button>
-            : git.status && <button type="button" className="btn secondary small git-summary" title={git.status.path}
+            : git.loading ? <small className="muted">Checking Git changes…</small>
+            : git.status ? <button type="button" className="btn secondary small git-summary" title={git.status.path}
               onClick={() => onOpenSourceControl(git.root ?? currentPath)}>
               <Icon name="branch" size={14} /> {git.status.path.split("/").pop()} · {git.status.branch || "detached HEAD"} · {git.changes.size} changed
+            </button> : !git.root && git.hasRepositories && <button type="button" className="btn secondary small git-summary"
+              onClick={() => { setShowBrowser(true); setChangedOnly(true); }}>
+              <Icon name="branch" size={14} /> All projects · {git.changes.size} changed
             </button>}
         </div>
         <div className="project-header-actions">
@@ -1108,16 +1114,17 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
             </form>
             {gitCloneMessage && <p className={gitCloneMessage.startsWith("Clone failed") ? "jobs-error" : "project-git-success"} role="status">{gitCloneMessage}</p>}
           </div>}
-          {git.status && <label className="git-filter"><input type="checkbox" checked={changedOnly}
-            onChange={event => setFilteredRepo(event.target.checked ? git.root ?? "" : "")} /> Changed only</label>}
+          {(git.hasRepositories || changedOnly) && <label className="git-filter"><input type="checkbox" checked={changedOnly}
+            onChange={event => setChangedOnly(event.target.checked)} /> Changed only</label>}
           <div ref={fileTree} className="project-tree" role="tree" aria-label="Files and folders">
             {changedOnly ? (git.changes.size ? [...git.changes].map(([path, change]) => {
-              const name = change.related_path ? `${change.related_path} → ${change.path}` : change.path;
+              const prefix = git.root ? "" : `${change.repo.slice("projects/".length)}/`;
+              const name = prefix + (change.related_path ? `${change.related_path} → ${change.path}` : change.path);
               return <button key={path} type="button" className={`project-tree-row git-change ${(reviewPath || openFile?.path) === path ? "selected" : ""}`}
                 title={`Review ${name}`} onClick={() => setReviewPath(path)}>
                 <span className="project-tree-name">{name}</span>{changeMarker(path)}
               </button>;
-            }) : <p className="muted">No changed files.</p>) : entries.length === 0 ? (
+            }) : <p className="muted">{git.error ? "Git status unavailable." : git.loading ? "Checking Git changes…" : "No changed files."}</p>) : entries.length === 0 ? (
               <p className="muted">No workspace entries loaded.</p>
             ) : (
               renderTree(currentPath, entries)
@@ -1125,7 +1132,7 @@ export function ProjectWorkspace({ git, focusPath, focusRequest, openFileRequest
           </div>
         </aside>
 
-        {review && git.root && <GitDiff key={`${reviewPath}:${review.status}`} repo={git.root} change={review}
+        {review && <GitDiff key={`${reviewPath}:${review.status}`} repo={review.repo} change={review}
           onClose={() => setReviewPath("")}
           onOpen={() => {
             if (openFile?.path === reviewPath) setReviewPath("");

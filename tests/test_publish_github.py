@@ -97,6 +97,7 @@ esac
             self.assertIn(f"docker://ghcr.io/josephsandorvoros/spatial-workbench-{name}:v1.2.3", commands)
             self.assertIn(f"docker://ghcr.io/josephsandorvoros/spatial-workbench-{name}:latest", commands)
         self.assertTrue(all("--all --preserve-digests" in line for line in copies))
+        self.assertTrue(all("--retry-times 3" in line for line in copies))
         self.assertLess(commands.rindex("skopeo copy"), commands.index("push --atomic"))
         self.assertNotIn("fetch --unshallow origin", commands)
         self.assertLess(commands.index("snapshot prepare"), commands.index("skopeo login"))
@@ -132,6 +133,12 @@ esac
 
     def test_workflow_maps_distinct_secrets(self):
         workflow = (ROOT / ".forgejo" / "workflows" / "publish.yml").read_text()
+        build, release = workflow.split("\n  publish-github:\n")
+        self.assertIn("needs: publish", release)
+        self.assertNotIn("./publish.sh", release)
+        self.assertNotIn("secrets.GHCR_TOKEN", build)
+        self.assertNotIn("secrets.REPO_TOKEN_GITHUB", build)
+        self.assertLess(release.index("git rev-parse HEAD"), release.index("bash deploy/publish-github.sh"))
         self.assertIn("REPO_TOKEN_GITHUB: ${{ secrets.REPO_TOKEN_GITHUB }}", workflow)
         self.assertIn("GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}", workflow)
         self.assertIn("github.ref_type == 'tag' && vars.PUBLISH_GITHUB_ENABLED == 'true'", workflow)

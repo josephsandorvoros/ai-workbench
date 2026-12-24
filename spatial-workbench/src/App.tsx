@@ -420,14 +420,15 @@ export function App() {
   const [retry, setRetry] = useState(0);
   const [sourceControlPath, setSourceControlPath] = useState("");
   const [reviewRequest, setReviewRequest] = useState<{ path: string } | null>(null);
-  const git = useProjectGit();
+  const filesVisible = showCanvas && activeWorkspaceTab === "project";
+  const git = useProjectGit(filesVisible);
   const writeCount = hermesActivity.turn?.tools.filter(tool => tool.writes?.length).length ?? 0;
   useEffect(() => {
-    if (!git.root || (hermesActivity.running && !writeCount)) return;
+    if ((!git.root && !filesVisible) || (hermesActivity.running && !writeCount)) return;
     const timer = window.setTimeout(git.refreshStatus, 300);
     return () => window.clearTimeout(timer);
   }, [writeCount, hermesActivity.running]);
-  const gitSummary = git.error || (git.status ? `${git.status.path}: ${git.changes.size} changed` : "");
+  const gitSummary = git.error || (git.loading ? "Checking Git changes…" : git.hasRepositories ? `${git.root ?? "All projects"}: ${git.changes.size} changed` : "");
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [updates, setUpdates] = useState<UpdatesStatus | null>(null);
   const refreshUpdates = useCallback((force = false) => {

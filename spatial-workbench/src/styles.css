@@ -3360,6 +3360,16 @@ h3 {
   text-align: center;
 }
 
+.project-tree-chevron { position: relative; }
+.git-tree-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent-soft);
+}
+.directory .git-tree-dot { right: 100%; }
+
 .project-tree-row.directory .project-tree-icon {
   color: var(--color-text-secondary);
 }

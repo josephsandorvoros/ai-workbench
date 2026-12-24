@@ -133,6 +133,54 @@ test("Projects tracks local changes and opens the matching repository", async (t
   assert.ok(await page.getByLabel("Select added.ts").isChecked());
 });
 
+test("Files shows changes from collapsed projects down to files before any selection", async (t) => {
+  const { page } = await fixture(t, "?tab=project");
+  const root = "projects/desk-robot";
+  const tree = {
+    "": ["projects", "wiki"],
+    projects: ["desk-robot", "clean"],
+    "projects/clean": [],
+    [root]: ["docs"],
+    [`${root}/docs`]: ["changed.md", "clean.md"],
+  };
+  await page.route("**/api/workspace/list**", route => {
+    const path = new URL(route.request().url()).searchParams.get("path") || "";
+    return route.fulfill({ json: { ok: true, path, items: tree[path].map(name => ({
+      name, path: path ? `${path}/${name}` : name, is_dir: !name.endsWith(".md"),
+    })) } });
+  });
+  await page.route("**/api/workspace/git/repositories", route => route.fulfill({ json: {
+    ok: true, repositories: [{ path: root }, { path: "projects/clean" }],
+  } }));
+  let dirty = true;
+  await page.route("**/api/workspace/git/status**", route => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    return route.fulfill({ json: { ok: true, status: { path, branch: "main",
+      changes: dirty && path === root ? [{ path: "docs/changed.md", status: " M", unstaged: true }] : [] } } });
+  });
+  await page.reload();
+  const row = path => page.locator(`.project-tree-row[title="${path}"]`);
+  await row("projects").locator(".git-tree-dot").waitFor();
+  assert.equal(await row("wiki").locator(".git-tree-dot").count(), 0);
+  await page.getByLabel("Changed only").check();
+  await page.getByText("desk-robot/docs/changed.md", { exact: true }).click();
+  await page.getByText("+unstaged docs/changed.md", { exact: true }).waitFor();
+  await button(page, "Back to changes").click();
+  await page.getByLabel("Changed only").uncheck();
+  for (const path of ["projects", root, `${root}/docs`]) {
+    await row(path).locator(".git-tree-dot").waitFor();
+    await row(path).click();
+  }
+  await row(`${root}/docs/changed.md`).locator(".git-tree-dot").waitFor();
+  assert.equal(await page.locator(".git-tree-dot").count(), 4);
+  await row("projects/clean").click();
+  await page.locator(".git-summary", { hasText: "clean · main · 0 changed" }).waitFor();
+  assert.equal(await page.locator(".git-tree-dot").count(), 4);
+  dirty = false;
+  await button(page, "Refresh folder").click();
+  await page.locator(".git-tree-dot").first().waitFor({ state: "hidden" });
+});
+
 test("Projects scopes folder counts to the nested repo and reports unavailable status", async (t) => {
   const { page } = await fixture(t, "?tab=project");
   const root = "projects/demo/nested";
