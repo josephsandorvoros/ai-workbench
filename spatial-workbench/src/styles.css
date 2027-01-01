@@ -898,6 +898,12 @@ h3 {
   padding: var(--space-xs) var(--space-sm);
 }
 
+.agent-chat-speech-mic.hold-to-talk {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .agent-chat-speech-mic:hover:not(:disabled),
 .agent-chat-speech-refresh:hover {
   background: var(--color-accent-soft-12);

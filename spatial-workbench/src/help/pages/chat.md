@@ -61,7 +61,9 @@ The context meter uses native Hermes occupancy when reported, with a labeled est
 
 ## Mobile chat and voice
 
-**Live · auto-send** starts hands-free chat. On mobile, open **Voice settings** to find it. Finish any draft first. Live always uses the configured server services and speaks responses, independent of the Talk engine and Speak replies checkbox. Speech is sent without review and can trigger agent actions. Use it in a quiet room with headphones.
+**Live · push to talk** starts muted. On mobile, open **Voice settings** to find it. Finish any draft first. Hold the mic button (or focus it and hold Space or Enter) to stream speech. Pauses still send while held. Release to finish the current utterance and mute immediately. Replies keep playing. Hold and speak again to interrupt. The browser may show microphone access until you end Live, but no audio is sent while muted.
+
+For continuous listening, check **Hands-free Live** in **Voice settings** before starting **Live · auto-send**. Live always uses the configured server services and speaks responses, independent of the Talk engine and Speak replies checkbox. Speech is sent without review and can trigger agent actions.
 
 Pause to send, talk over the reply to interrupt, or select **End live** to stop. The preview shows recent speech, not necessarily the whole turn. The delay shown measures from detected end of turn to scheduled first audio, excluding silence detection. Leaving the page or switching chats releases the microphone.
 

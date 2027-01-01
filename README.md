@@ -99,7 +99,7 @@ The companion server checks the public sources at startup and every 24 hours in 
 
 ## Voice chat
 
-**Live · auto-send** (under **Voice settings** on mobile) starts a separate hands-free session with the configured server speech services, regardless of the Talk selector. It sends recognized speech to Hermes automatically, speaks replies as phrases arrive and listens for interruptions. Use headphones to reduce echo. **End live** or hiding the page releases the microphone. See [deployment instructions](deploy/README.md) for the HTTP bridge and optional native WebSocket images.
+**Live · push to talk** (under **Voice settings** on mobile) starts muted. Hold the mic button to stream and auto-send speech to Hermes, then release to mute without stopping spoken replies. With the button focused, hold Space or Enter instead. Enable **Hands-free Live** before starting for continuous listening. Both modes use the configured server speech services regardless of the Talk selector. **End live** or hiding the page releases the microphone. See [deployment instructions](deploy/README.md) for the HTTP bridge and optional native WebSocket images.
 
 Mobile defaults to **Browser** speech: live dictation updates the composer until Stop or the browser ends the session, with no Workbench recording timer. Browser/system voices handle spoken replies. **Speak replies** remains opt-in, and transcripts are reviewed before explicit Send. Browser support varies; audio or text may be processed by the browser vendor rather than on-device. Unsupported browsers explain the limitation and offer keyboard dictation or an explicit switch to **Speech service**; no automatic server fallback occurs.
 

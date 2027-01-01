@@ -53,6 +53,7 @@ export function phrases(markdown: string, final: boolean) {
 }
 
 interface Callbacks {
+  ready: () => void;
   status: (text: string) => void;
   fail: (message: string) => void;
   interrupt: () => void;
@@ -68,6 +69,7 @@ export class LiveSpeech {
   private closed = false;
   private callbacks: Callbacks;
   private voice: string;
+  private readonly handsFree: boolean;
   private gate = new SpeechGate();
   private preRoll: Int16Array[] = [];
   private frames = 0;
@@ -84,7 +86,8 @@ export class LiveSpeech {
   private endedAt = 0;
   private firstAudio = false;
 
-  constructor(voice: string, callbacks: Callbacks) {
+  constructor(voice: string, callbacks: Callbacks, handsFree: boolean) {
+    this.handsFree = handsFree;
     this.callbacks = callbacks;
     this.voice = voice;
     this.stt = this.channel("stt");
@@ -117,7 +120,7 @@ export class LiveSpeech {
             this.transcript = `${this.transcript} ${message.text}`.trim();
             if (!this.gate.active && !this.pendingFinals) {
               if (this.transcript) this.callbacks.submit(this.transcript);
-              else this.callbacks.status("No speech recognized. Listening…");
+              else this.callbacks.status(`No speech recognized. ${this.idleStatus}`);
               this.transcript = "";
             }
           }
@@ -140,20 +143,50 @@ export class LiveSpeech {
       this.mic.getTracks().forEach(track => track.stop());
       return;
     }
-    this.mic.getAudioTracks()[0].onended = () => this.callbacks.fail("Microphone disconnected.");
+    const track = this.mic.getAudioTracks()[0];
+    track.enabled = this.handsFree;
+    track.onended = () => this.callbacks.fail("Microphone disconnected.");
     this.node = new AudioWorkletNode(this.context, "live-mic");
     this.context.createMediaStreamSource(this.mic).connect(this.node).connect(this.context.destination);
     this.node.port.onmessage = ({ data }) => {
-      if (this.closed || this.stt.readyState !== WebSocket.OPEN || this.tts.readyState !== WebSocket.OPEN) return;
+      if (!track.enabled || this.closed || this.stt.readyState !== WebSocket.OPEN || this.tts.readyState !== WebSocket.OPEN) return;
       this.capture(data);
     };
     const ready = () => {
       if (!this.closed && this.stt.readyState === WebSocket.OPEN && this.tts.readyState === WebSocket.OPEN) {
-        this.callbacks.status("Listening · Auto-send and spoken replies on");
+        this.callbacks.ready();
+        this.callbacks.status(this.handsFree ? "Listening · Auto-send and spoken replies on" : this.idleStatus);
       }
     };
     this.stt.onopen = this.tts.onopen = ready;
     ready();
+  }
+
+  private get idleStatus() {
+    return this.mic?.getAudioTracks()[0]?.enabled ? "Listening…" : "Muted · Hold to talk";
+  }
+
+  setHeld(held: boolean) {
+    const track = this.mic?.getAudioTracks()[0];
+    if (this.handsFree || this.closed || !track || track.enabled === held) return;
+    track.enabled = held;
+    if (!held) {
+      const speaking = this.gate.active;
+      this.gate = new SpeechGate();
+      this.preRoll = [];
+      if (speaking && this.stt.readyState === WebSocket.OPEN) {
+        this.finishSpeech();
+        return;
+      }
+    }
+    this.callbacks.status(this.idleStatus);
+  }
+
+  private finishSpeech() {
+    this.endedAt = performance.now();
+    this.pendingFinals++;
+    this.stt.send("final");
+    this.callbacks.status("Transcribing…");
   }
 
   private capture(frame: Int16Array) {
@@ -178,10 +211,7 @@ export class LiveSpeech {
     this.stt.send(frame);
     this.frames++;
     if (event === "end") {
-      this.endedAt = performance.now();
-      this.pendingFinals++;
-      this.stt.send("final");
-      this.callbacks.status("Transcribing…");
+      this.finishSpeech();
     } else if (!this.pendingPartial && !this.gate.paused && this.frames % 32 === 0) {
       this.pendingPartial = true;
       this.stt.send("partial");
@@ -193,7 +223,7 @@ export class LiveSpeech {
     let count = 0;
     let previous = "";
     this.firstAudio = true;
-    this.callbacks.status("Waiting for Hermes · Listening");
+    this.callbacks.status(`Waiting for Hermes · ${this.idleStatus}`);
     return (text: string, final: boolean) => {
       if (this.closed || generation !== this.generation) return;
       if (!final && (text === previous || !/\s/.test(text.slice(previous.length)))) return;
@@ -202,7 +232,7 @@ export class LiveSpeech {
       this.queue.push(...chunks.slice(count));
       count = chunks.length;
       this.pump();
-      if (final && !count) this.callbacks.status("Listening…");
+      if (final && !count) this.callbacks.status(this.idleStatus);
     };
   }
 
@@ -225,14 +255,14 @@ export class LiveSpeech {
     source.onended = () => {
       if (!this.audio.delete(source)) return;
       this.pump();
-      if (!this.audio.size && !this.busy) this.callbacks.status("Listening…");
+      if (!this.audio.size && !this.busy) this.callbacks.status(this.idleStatus);
     };
     this.playAt = Math.max(this.context.currentTime + 0.035, this.playAt);
     source.start(this.playAt);
     if (this.firstAudio) {
       this.firstAudio = false;
       const delay = performance.now() - this.endedAt + (this.playAt - this.context.currentTime) * 1000;
-      this.callbacks.status(`Speaking · Interrupt anytime · ${Math.round(delay)} ms from turn detection`);
+      this.callbacks.status(`Speaking · ${this.handsFree ? "Interrupt anytime" : "Hold to interrupt"} · ${Math.round(delay)} ms from turn detection`);
     }
     this.playAt += buffer.duration;
   }

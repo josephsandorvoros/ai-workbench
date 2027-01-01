@@ -102,7 +102,7 @@ async function fixture(t, query = "", options = {}, setup) {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-test("live conversation sends speech, streams before completion and interrupts on new speech", async (t) => {
+async function voiceFixture(t) {
   let frames = 0, interrupted = false, batches = 0;
   const spoken = [];
   const { page } = await fixture(t, "", {}, async browserPage => {
@@ -147,15 +147,63 @@ test("live conversation sends speech, streams before completion and interrupts o
         : { seq: 2, type: "message.complete", payload: { status: "interrupted" } },
     ] } });
   });
+  return { page, spoken, frames: () => frames, interrupted: () => interrupted };
+}
+
+test("live push-to-talk stays muted between holds and streams before release", async (t) => {
+  const { page, frames, interrupted } = await voiceFixture(t);
+  await button(page, "Live · push to talk").click();
+  const hold = button(page, "Hold to talk");
+  const enabled = () => page.evaluate(() => window.micTrack.enabled);
+  await page.getByRole("status").filter({ hasText: "Muted · Hold to talk" }).waitFor();
+  assert.equal(await enabled(), false);
+  await page.evaluate(() => window.talk());
+  await page.waitForTimeout(550);
+  assert.equal(frames(), 0);
+  await hold.hover();
+  await page.mouse.down();
+  assert.equal(await enabled(), true);
+  await page.evaluate(() => window.talk());
+  await page.getByText("Hearing speech…").waitFor();
+  await page.mouse.move(0, 0);
+  assert.ok(frames() > 0);
+  await page.mouse.up();
+  assert.equal(await enabled(), false);
+  await page.getByText(/Speaking · Hold to interrupt/).waitFor();
+  const sent = frames();
+  await page.evaluate(() => window.talk());
+  await page.waitForTimeout(550);
+  assert.equal(frames(), sent);
+  assert.equal(interrupted(), false);
+  await hold.focus();
+  await page.keyboard.down("Space");
+  assert.equal(await enabled(), true);
+  await page.evaluate(() => window.talk());
+  await button(page, "Stop agent").waitFor({ state: "hidden" });
+  assert.ok(interrupted());
+  await page.keyboard.up("Space");
+  assert.equal(await enabled(), false);
+  await page.keyboard.down("Enter");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await enabled(), false);
+  await page.keyboard.up("Enter");
+  await button(page, "End live").click();
+  assert.equal(await page.evaluate(() => window.micTrack.readyState), "ended");
+});
+
+test("live conversation sends speech, streams before completion and interrupts on new speech", async (t) => {
+  const { page, frames, spoken, interrupted } = await voiceFixture(t);
+  await button(page, "Voice settings").click();
+  await page.getByLabel("Hands-free Live").check();
   await button(page, "Live · auto-send").click();
   await page.getByText(/Listening · Auto-send/).waitFor();
   await page.evaluate(() => window.talk());
   await page.getByText(/Speaking · Interrupt/).waitFor();
-  assert.ok(frames > 12);
+  assert.ok(frames() > 12);
   assert.deepEqual(spoken, ["Hi there!"]);
   await page.evaluate(() => window.talk());
   await button(page, "Stop agent").waitFor({ state: "hidden" });
-  assert.ok(interrupted);
+  assert.ok(interrupted());
   await button(page, "End live").click();
   assert.equal(await page.evaluate(() => window.micTrack.readyState), "ended");
 });

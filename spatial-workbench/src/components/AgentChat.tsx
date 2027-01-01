@@ -354,6 +354,10 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
   const [speechNotice, setSpeechNotice] = useState("");
   const liveRef = useRef<LiveSpeech | null>(null);
   const [live, setLive] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
+  const [holdingMic, setHoldingMic] = useState(false);
+  const micOwner = useRef<number | string | null>(null);
   const [livePrompt, setLivePrompt] = useState("");
   const interruptRef = useRef<() => void>(() => {});
   const [voiceLoadError, setVoiceLoadError] = useState("");
@@ -719,11 +723,32 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     if (isThinking && !stopRequestedRef.current) handleStop();
   };
 
-  function endLive(message = "Live conversation ended.") {
+  function holdMic(owner: number | string) {
+    if (!liveReady || micOwner.current !== null) return;
+    micOwner.current = owner;
+    liveRef.current?.setHeld(true);
+    setHoldingMic(true);
+  }
+
+  function releaseMic(owner?: number | string) {
+    if (micOwner.current === null || (owner !== undefined && owner !== micOwner.current)) return;
+    micOwner.current = null;
+    liveRef.current?.setHeld(false);
+    setHoldingMic(false);
+  }
+
+  function closeLiveAudio() {
     liveRef.current?.close();
     liveRef.current = null;
+    micOwner.current = null;
+    setHoldingMic(false);
+    setLiveReady(false);
     setLive(false);
     setLivePrompt("");
+  }
+
+  function endLive(message = "Live conversation ended.") {
+    closeLiveAudio();
     setSpeechNotice(message);
     interruptRef.current();
   }
@@ -734,11 +759,12 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     let session: LiveSpeech | undefined;
     try {
       session = new LiveSpeech(selectedSpeechVoice, {
+        ready: () => setLiveReady(true),
         status: setSpeechNotice,
         fail: endLive,
         interrupt: () => interruptRef.current(),
         submit: text => setLivePrompt(previous => `${previous} ${text}`.trim()),
-      });
+      }, handsFree);
       liveRef.current = session;
       setLive(true);
       setVoiceSettings(false);
@@ -753,12 +779,12 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
       if (document.hidden && liveRef.current) endLive("Live conversation ended when the page was hidden.");
     };
     document.addEventListener("visibilitychange", hide);
+    const blur = () => releaseMic();
+    window.addEventListener("blur", blur);
     return () => {
       document.removeEventListener("visibilitychange", hide);
-      liveRef.current?.close();
-      liveRef.current = null;
-      setLive(false);
-      setLivePrompt("");
+      window.removeEventListener("blur", blur);
+      closeLiveAudio();
     };
   }, [activeSessionId]);
 
@@ -1390,7 +1416,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
       else speakCompletedReply(run.assistantId, content);
     } else if (speak && turn.outcome !== "interrupted") {
       liveRef.current?.silence();
-      setSpeechNotice("Hermes could not finish the reply. Listening…");
+      setSpeechNotice("Hermes could not finish the reply.");
     }
     saveActiveHermesRun(chatId, null);
   }
@@ -1677,7 +1703,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     } catch (error) {
       if (conversation && liveRef.current === conversation) {
         conversation.silence();
-        setSpeechNotice("Hermes request failed. Listening…");
+        setSpeechNotice("Hermes request failed.");
       }
       const aborted =
         signal.aborted || (error instanceof DOMException && error.name === "AbortError");
@@ -2195,7 +2221,33 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
             </button>
           </div>
           <div className="agent-chat-speech-controls" aria-label="Voice chat controls">
-            <button
+            {live && !handsFree ? <button
+              className={`agent-chat-speech-mic hold-to-talk${holdingMic ? " recording" : ""}`}
+              type="button"
+              disabled={!liveReady}
+              aria-label="Hold to talk"
+              aria-pressed={holdingMic}
+              title="Hold to unmute and stream. Release to mute. Keyboard: hold Space or Enter while focused."
+              onPointerDown={event => {
+                if (!event.isPrimary || event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                holdMic(event.pointerId);
+              }}
+              onPointerUp={event => releaseMic(event.pointerId)}
+              onPointerCancel={event => releaseMic(event.pointerId)}
+              onLostPointerCapture={event => releaseMic(event.pointerId)}
+              onContextMenu={event => event.preventDefault()}
+              onKeyDown={event => {
+                if (event.key !== " " && event.key !== "Enter") return;
+                event.preventDefault();
+                if (!event.repeat) holdMic(event.key);
+              }}
+              onKeyUp={event => releaseMic(event.key)}
+              onBlur={() => releaseMic()}
+            >
+              <Icon name="microphone" size={15} />
+              {holdingMic ? "Mic on · Release to mute" : "Muted · Hold to talk"}
+            </button> : <button
               className={`agent-chat-speech-mic${isRecordingSpeech ? " recording" : ""}`}
               type="button"
               disabled={live || !window.isSecureContext || isStartingSpeech || (isThinking && !isRecordingSpeech) || isTranscribingSpeech}
@@ -2205,7 +2257,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
             >
               <Icon name={isRecordingSpeech ? "stop" : "microphone"} size={15} />
               <span>{isStartingSpeech ? "Starting…" : isRecordingSpeech ? "Stop" : "Talk"}</span>
-            </button>
+            </button>}
             {(!mobileChat || voiceSettings || live) && <button
               className={`agent-chat-speech-mic${live ? " recording" : ""}`}
               type="button"
@@ -2214,7 +2266,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
               disabled={!live && (!window.isSecureContext || isThinking || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech || !!input.trim() || !!pendingAttachments.length || !!uploadingCount || !!contextChips.length)}
               onClick={() => live ? endLive() : void startLive()}
             >
-              {live ? "End live" : "Live · auto-send"}
+              {live ? "End live" : handsFree ? "Live · auto-send" : "Live · push to talk"}
             </button>}
             <button className="agent-chat-speech-mic" type="button" disabled={live} aria-expanded={voiceSettings} onClick={() => setVoiceSettings(!voiceSettings)}>
               Voice settings{speechRepliesEnabled ? " · auto" : ""}
@@ -2223,6 +2275,10 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
               <Icon name="branch" size={13} /> {repository.path.split("/").pop()} · {repository.branch || "detached HEAD"}
             </span>}
             {voiceSettings && <>
+            <label className="agent-chat-speech-toggle">
+              <input type="checkbox" checked={handsFree} onChange={event => setHandsFree(event.target.checked)} />
+              <span>Hands-free Live</span>
+            </label>
             <label className="agent-chat-voice-select-label">
               <span>Speech</span>
               <select aria-label="Speech engine" value={speechEngine} disabled={isStartingSpeech || isRecordingSpeech || isTranscribingSpeech} onChange={(event) => {
