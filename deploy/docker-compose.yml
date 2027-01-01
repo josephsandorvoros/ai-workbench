@@ -26,6 +26,7 @@ services:
       # Optional speech services; tokens are provisioned separately in private settings.
       SPEECH_STT_URL: ${SPEECH_STT_URL:-}
       SPEECH_TTS_URL: ${SPEECH_TTS_URL:-}
+      SPEECH_NATIVE_STREAMING: ${SPEECH_NATIVE_STREAMING:-0}
       # Main OpenCode model/provider, independent of Hermes and job workers.
       OPENCODE_MODEL: ${OPENCODE_MODEL:-opencode/big-pickle}
       OPENCODE_CUSTOM_BASE_URL: ${OPENCODE_CUSTOM_BASE_URL:-}

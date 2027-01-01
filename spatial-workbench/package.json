@@ -50,7 +50,7 @@
       "uuid": "11.1.1"
     },
     "archiver-utils": {
-      "glob": "14.0.6"
+      "glob": "15.0.21"
     },
     "pptxgenjs": {
       "image-size": "2.1.0"

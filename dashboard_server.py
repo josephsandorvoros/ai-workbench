@@ -4346,6 +4346,16 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_GET(self):
+        if self.path in ("/api/speech/live/stt", "/api/speech/live/tts"):
+            try:
+                from live_speech import serve_speech
+            except ModuleNotFoundError as exc:
+                if exc.name != "websockets":
+                    raise
+                self.send_error(503, "Live speech requires websockets")
+                return
+            serve_speech(self, self.path.rsplit("/", 1)[1])
+            return
         if self.path.split("?", 1)[0].startswith("/api/app-preview/view/"):
             self._proxy_app_preview("GET")
             return

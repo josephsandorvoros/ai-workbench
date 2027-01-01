@@ -30,6 +30,7 @@ import { followHermesTurn, hermesLive } from "../api/hermesLiveClient";
 import type { HermesActivity } from "../agent/hermesActivity";
 import { applyHermesEvent, emptyHermesTurn, type HermesLiveTurn } from "../agent/hermesLiveEvents";
 import { fetchSpeechVoices, synthesizeSpeech, transcribeSpeech } from "../api/speechClient";
+import { LiveSpeech } from "../agent/liveSpeech";
 import { MAX_SPEECH_RECORDING_BYTES, MAX_SPEECH_RECORDING_MS, recordingMimeType, textForSpeech, type SpeechVoice } from "../agent/speech";
 import { browserRecognitionConstructor, browserSpeechChunks, startBrowserDictation } from "../agent/browserSpeech";
 import { useMobileChat } from "../lib/useMobileChat";
@@ -351,6 +352,10 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     try { return window.localStorage.getItem(SPEECH_VOICE_STORAGE_KEY) || "af_heart"; } catch { return "af_heart"; }
   });
   const [speechNotice, setSpeechNotice] = useState("");
+  const liveRef = useRef<LiveSpeech | null>(null);
+  const [live, setLive] = useState(false);
+  const [livePrompt, setLivePrompt] = useState("");
+  const interruptRef = useRef<() => void>(() => {});
   const [voiceLoadError, setVoiceLoadError] = useState("");
   const [voiceSettings, setVoiceSettings] = useState(false);
   const project = canvasContext?.project;
@@ -506,6 +511,10 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
   }
 
   async function addFiles(files: File[]) {
+    if (liveRef.current) {
+      setSpeechNotice("End live conversation before attaching files.");
+      return;
+    }
     if (files.length === 0) return;
     setUploadingCount((count) => count + files.length);
     for (const file of files) {
@@ -706,7 +715,61 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     return false;
   }
 
+  interruptRef.current = () => {
+    if (isThinking && !stopRequestedRef.current) handleStop();
+  };
+
+  function endLive(message = "Live conversation ended.") {
+    liveRef.current?.close();
+    liveRef.current = null;
+    setLive(false);
+    setLivePrompt("");
+    setSpeechNotice(message);
+    interruptRef.current();
+  }
+
+  async function startLive() {
+    stopSpeechOutput();
+    setSpeechNotice("Connecting microphone and speech services…");
+    let session: LiveSpeech | undefined;
+    try {
+      session = new LiveSpeech(selectedSpeechVoice, {
+        status: setSpeechNotice,
+        fail: endLive,
+        interrupt: () => interruptRef.current(),
+        submit: text => setLivePrompt(previous => `${previous} ${text}`.trim()),
+      });
+      liveRef.current = session;
+      setLive(true);
+      setVoiceSettings(false);
+      await session.start();
+    } catch (error) {
+      if (!session || liveRef.current === session) endLive(`Cannot start live conversation: ${String(error)}`);
+    }
+  }
+
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden && liveRef.current) endLive("Live conversation ended when the page was hidden.");
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      liveRef.current?.close();
+      liveRef.current = null;
+      setLive(false);
+      setLivePrompt("");
+    };
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    if (!liveRef.current || !livePrompt || isThinking || steerBusy || uploadingCount) return;
+    setLivePrompt("");
+    void sendMessage(livePrompt, "auto", liveRef.current);
+  }, [livePrompt, isThinking, steerBusy, uploadingCount]);
+
   function handleStop() {
+    liveRef.current?.silence();
     const run = loadActiveHermesRuns()[activeSessionId];
     if (run?.runId.startsWith("live:") || !run) {
       stopRequestedRef.current = true;
@@ -1266,7 +1329,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     setShowSavedChats(false);
   }
 
-  async function watchLiveHermesTurn(chatId: string, run: ActiveHermesRun, signal: AbortSignal) {
+  async function watchLiveHermesTurn(chatId: string, run: ActiveHermesRun, signal: AbortSignal, speak?: (text: string, final: boolean) => void) {
     setLiveActivity({ chatId, enabled: true, running: true, startedAt: Date.now(), lastEventAt: null, turn: null, error: "" });
     setMessages((current) => {
       const next = [...current];
@@ -1276,6 +1339,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     });
     setReasoningText("Hermes is working...");
     const turn = await followHermesTurn(chatId, Number(run.runId.slice(5)) || 0, (current, hasEvents) => {
+      if (hasEvents && !current.done) speak?.(current.text, false);
       setLiveActivity((previous) => previous?.chatId === chatId ? {
         ...previous,
         lastEventAt: hasEvents ? Date.now() : previous.lastEventAt,
@@ -1322,7 +1386,11 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     if (turn.outcome === "complete") {
       setSteerMessage((current) => current === "Steer queued for the next tool step." ? "Steer delivered." : current);
       setFollowUps(buildFollowUps(content));
-      speakCompletedReply(run.assistantId, content);
+      if (speak) speak(turn.text, true);
+      else speakCompletedReply(run.assistantId, content);
+    } else if (speak && turn.outcome !== "interrupted") {
+      liveRef.current?.silence();
+      setSpeechNotice("Hermes could not finish the reply. Listening…");
     }
     saveActiveHermesRun(chatId, null);
   }
@@ -1466,7 +1534,11 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
   const actualModel = requestsTurn?.model || (liveActivity?.chatId === activeSessionId ? liveActivity.turn?.model : "");
   const label = labelOverride ?? (actualModel ? `Hermes · ${actualModel}` : `Hermes tools · ${providerLabel(providerConfig)}`);
 
-  async function sendMessage(overrideText?: string, mode = openUIMode) {
+  async function sendMessage(overrideText?: string, mode = openUIMode, conversation?: LiveSpeech) {
+    if (liveRef.current && !conversation) {
+      setSpeechNotice("End live conversation before sending a typed message.");
+      return;
+    }
     const attachments = overrideText === undefined ? pendingAttachments : [];
     const rawText = (overrideText ?? input).trim() || (attachments.length > 0 ? "Please look at the attached files." : "");
     if (!rawText || steerBusy || uploadingCount > 0 || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech) return;
@@ -1484,7 +1556,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
 
     // A Hermes command can resolve to a prompt (skills, /plan, /queue, ...) that runs as a normal turn.
     let commandPrompt: string | null = null;
-    const gatewayCommand = parseGatewaySlashCommand(rawText);
+    const gatewayCommand = conversation ? null : parseGatewaySlashCommand(rawText);
     if (gatewayCommand) {
       setInput("");
       setFollowUps([]);
@@ -1524,7 +1596,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     }
 
     // Slash commands are handled locally and never reach the model.
-    const slashReply = commandPrompt === null
+    const slashReply = !conversation && commandPrompt === null
       ? handleSlashCommand(rawText, providerConfig, {
         clear: () => setMessages([]),
         newChat: handleNewChat,
@@ -1545,7 +1617,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
 
     // @-mention context: parse chips out of the text (e.g. "@board …",
     // "@file /path …") and merge with chips attached via the @ menu.
-    const { chips: parsedChips, cleanText } = parseContextChips(rawText);
+    const { chips: parsedChips, cleanText } = conversation ? { chips: [], cleanText: rawText } : parseContextChips(rawText);
     const attachmentChips: ContextChip[] = attachments.map((item) => ({
       kind: item.dataUrl ? "image" : "upload",
       label: item.name,
@@ -1582,6 +1654,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
     setSteerMessage(null);
     stopRequestedRef.current = false;
     lastUserTextRef.current = promptText;
+    const speak = conversation?.beginReply();
 
     // The Stop button aborts the in-flight request (and any pending awaits).
     const abortController = new AbortController();
@@ -1600,8 +1673,12 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
       const run = { runId: `live:${started.cursor}`, assistantId, userId: userMessage.id, userText: text };
       saveActiveHermesRun(activeSessionId, run);
       if (stopRequestedRef.current) handleStop();
-      await watchLiveHermesTurn(activeSessionId, run, signal);
+      await watchLiveHermesTurn(activeSessionId, run, signal, speak);
     } catch (error) {
+      if (conversation && liveRef.current === conversation) {
+        conversation.silence();
+        setSpeechNotice("Hermes request failed. Listening…");
+      }
       const aborted =
         signal.aborted || (error instanceof DOMException && error.name === "AbortError");
       const message = error instanceof Error ? error.message : String(error);
@@ -1862,7 +1939,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
                       type="button"
                       title={playingSpeechMessageId === message.id ? "Stop spoken reply" : speechEngine === "service" && speechAudio?.messageId === message.id ? "Play spoken reply" : "Speak reply"}
                       aria-label={playingSpeechMessageId === message.id ? "Stop spoken reply" : speechEngine === "service" && speechAudio?.messageId === message.id ? "Play spoken reply" : "Speak reply"}
-                      disabled={speechBusyMessageId === message.id}
+                      disabled={live || speechBusyMessageId === message.id}
                       onClick={() => {
                         if (playingSpeechMessageId === message.id) stopSpeechPlayback();
                         else void handleSpeechMessage(message.id, message.content);
@@ -1871,7 +1948,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
                       <Icon name={playingSpeechMessageId === message.id ? "stop" : speechEngine === "service" && speechAudio?.messageId === message.id ? "play" : "speaker"} size={14} />
                     </button>
                   ) : null}
-                  {isLastAssistant && !isThinking ? (
+                  {isLastAssistant && !isThinking && !live ? (
                     <button
                       className="chat-msg-action"
                       type="button"
@@ -2058,7 +2135,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
             placeholder={isThinking ? "Guide the running agent…" : mobileChat ? "Message the agent…" : "Message the agent, @ for context or / for commands…"}
             title="Enter to send, Shift+Enter for a new line"
             value={input}
-            readOnly={speechEngine === "browser" && (isStartingSpeech || isRecordingSpeech)}
+            readOnly={live || (speechEngine === "browser" && (isStartingSpeech || isRecordingSpeech))}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
@@ -2070,7 +2147,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
               type="button"
               title="Add context or upload files (@)"
               aria-label="Add context"
-              disabled={isStartingSpeech || isRecordingSpeech}
+              disabled={live || isStartingSpeech || isRecordingSpeech}
               onClick={() => {
                 setInput((current) => current.replace(/@([^\s@]*)$/, "") + "@");
                 inputRef.current?.focus();
@@ -2121,7 +2198,7 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
             <button
               className={`agent-chat-speech-mic${isRecordingSpeech ? " recording" : ""}`}
               type="button"
-              disabled={!window.isSecureContext || isStartingSpeech || (isThinking && !isRecordingSpeech) || isTranscribingSpeech}
+              disabled={live || !window.isSecureContext || isStartingSpeech || (isThinking && !isRecordingSpeech) || isTranscribingSpeech}
               title={!window.isSecureContext ? "Microphone access requires HTTPS or localhost" : isRecordingSpeech ? "Stop dictation" : speechEngine === "browser" ? "Start live browser dictation" : "Record up to 3 minutes"}
               aria-label={isRecordingSpeech ? "Stop dictation" : "Start microphone recording"}
               onClick={() => isRecordingSpeech ? stopSpeechRecording() : void startSpeechRecording()}
@@ -2129,7 +2206,17 @@ export function AgentChat({ repository, workspaceRoot, onReviewFile, labelOverri
               <Icon name={isRecordingSpeech ? "stop" : "microphone"} size={15} />
               <span>{isStartingSpeech ? "Starting…" : isRecordingSpeech ? "Stop" : "Talk"}</span>
             </button>
-            <button className="agent-chat-speech-mic" type="button" aria-expanded={voiceSettings} onClick={() => setVoiceSettings(!voiceSettings)}>
+            {(!mobileChat || voiceSettings || live) && <button
+              className={`agent-chat-speech-mic${live ? " recording" : ""}`}
+              type="button"
+              aria-pressed={live}
+              title="Uses configured speech services, automatically sends speech to Hermes and reads replies aloud"
+              disabled={!live && (!window.isSecureContext || isThinking || isStartingSpeech || isRecordingSpeech || isTranscribingSpeech || !!input.trim() || !!pendingAttachments.length || !!uploadingCount || !!contextChips.length)}
+              onClick={() => live ? endLive() : void startLive()}
+            >
+              {live ? "End live" : "Live · auto-send"}
+            </button>}
+            <button className="agent-chat-speech-mic" type="button" disabled={live} aria-expanded={voiceSettings} onClick={() => setVoiceSettings(!voiceSettings)}>
               Voice settings{speechRepliesEnabled ? " · auto" : ""}
             </button>
             {repository && !voiceSettings && <span className="composer-repo" title={`Viewing ${repository.path} · ${repository.branch || "detached HEAD"}`}>

@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Workbench Video Demo — Scrolling Script</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --panel2:#0e141c; --line:#1f2a37;
+    --text:#e6edf3; --muted:#8b98a5; --accent:#4cc9f0; --accent2:#f0b429;
+    --ok:#3fb950; --chip:#182230;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html{scroll-behavior:smooth;}
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto;} }
+  body{background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; line-height:1.55;}
+  header{position:sticky; top:0; z-index:50; background:rgba(11,15,20,.92); border-bottom:1px solid var(--line); padding:14px 20px 10px;}
+  header h1{font-size:1.15rem; font-weight:700; letter-spacing:.2px;}
+  header .meta{color:var(--muted); font-size:.8rem; margin-top:2px;}
+  #progress{position:fixed; top:0; left:0; height:3px; background:var(--accent); width:0%; z-index:60; transition:width .1s linear;}
+  nav{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;}
+  nav a{font-size:.75rem; color:var(--text); text-decoration:none; background:var(--chip); border:1px solid var(--line); border-radius:999px; padding:5px 12px; white-space:nowrap;}
+  nav a:hover{border-color:var(--accent);}
+  nav a.active{background:var(--accent); color:#06121a; border-color:var(--accent); font-weight:600;}
+  main{max-width:860px; margin:0 auto; padding:28px 20px 80px;}
+  section{margin-bottom:44px;}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:22px;}
+  .seg-head{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:6px;}
+  .seg-tag{font-size:.7rem; font-weight:700; letter-spacing:1px; text-transform:uppercase; color:var(--accent); border:1px solid var(--accent); border-radius:6px; padding:2px 8px;}
+  .seg-time{color:var(--muted); font-size:.8rem; font-variant-numeric:tabular-nums;}
+  h2{font-size:1.25rem; margin:2px 0 14px;}
+  h3{font-size:.8rem; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:18px 0 8px;}
+  .say{background:var(--panel2); border-left:3px solid var(--accent2); border-radius:0 8px 8px 0; padding:14px 16px; font-size:1rem;}
+  .say p{margin-bottom:10px;}
+  .say p:last-child{margin-bottom:0;}
+  .prompt{background:var(--panel2); border:1px dashed var(--line); border-radius:8px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.85rem; color:#c9d6e2; white-space:pre-wrap;}
+  ol.actions{list-style:none; counter-reset:step;}
+  ol.actions li{counter-increment:step; position:relative; padding:7px 0 7px 34px; border-bottom:1px solid var(--line);}
+  ol.actions li:last-child{border-bottom:none;}
+  ol.actions li::before{content:counter(step); position:absolute; left:0; top:8px; width:22px; height:22px; border-radius:50%; background:var(--chip); border:1px solid var(--line); color:var(--accent); font-size:.75rem; font-weight:700; display:flex; align-items:center; justify-content:center;}
+  ol.actions li.done{opacity:.55;}
+  ol.actions li.done::before{content:"\2713"; color:var(--ok); border-color:var(--ok);}
+  .onshot{color:var(--muted); font-size:.88rem; font-style:italic;}
+  .copybtn{float:right; font-size:.72rem; background:var(--chip); color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer;}
+  .copybtn:hover{color:var(--accent); border-color:var(--accent);}
+  .tip{margin-top:14px; font-size:.85rem; color:var(--muted); background:var(--panel2); border-radius:8px; padding:10px 14px;}
+  .tip b{color:var(--accent2); font-weight:600;}
+  ul.plain{padding-left:20px;}
+  ul.plain li{margin-bottom:6px;}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:16px;}
+  @media (max-width:700px){ .grid2{grid-template-columns:1fr;} }
+  footer{color:var(--muted); font-size:.8rem; text-align:center; padding-bottom:40px;}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<header>
+  <h1>AI Workbench Video Demo — Scrolling Script</h1>
+  <div class="meta">Target runtime ~7:30 · Record at 1080p · Dark mode on · Read the yellow blocks, do the numbered steps</div>
+  <nav id="nav">
+    <a href="#preflight">Pre-flight</a>
+    <a href="#s1">Cold Open</a>
+    <a href="#s2">HTML Artifact</a>
+    <a href="#s3">Diagrams</a>
+    <a href="#s4">Code + GitHub</a>
+    <a href="#s5">App Preview</a>
+    <a href="#s6">Delegated Jobs</a>
+    <a href="#s7">Assistant</a>
+    <a href="#s8">Close</a>
+    <a href="#linkedin">LinkedIn Draft</a>
+    <a href="#github">GitHub Draft</a>
+  </nav>
+</header>
+<main>
+
+<section id="preflight">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Before you record</span></div>
+    <h2>Pre-flight checklist</h2>
+    <ol class="actions" data-store="pre">
+      <li>Dark mode on everywhere; browser zoom ~100%; close unrelated tabs and personal tabs</li>
+      <li>Open http://192.168.30.2:1420 and confirm the dashboard loads fast</li>
+      <li>Pre-run each demo prompt once so nothing cold-starts on camera</li>
+      <li>Confirm the app preview URL you’ll show is already live</li>
+      <li>Have this script open on a second screen (or phone) — scroll as you go</li>
+      <li>No secrets on screen: no tokens, no vault prompts, no personal email content</li>
+      <li>Record with screen + mic at 1080p; keep cursor movements deliberate and slow</li>
+    </ol>
+    <div class="tip"><b>Rule of thumb:</b> every segment shows a real artifact with real data — a rendered page, a pushed commit, a running app. No toy prompts, no lorem ipsum.</div>
+  </div>
+</section>
+
+<section id="s1">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 1</span><span class="seg-time">0:00 – 0:25</span></div>
+    <h2>Cold open — what this is</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>This is AI Workbench — a dashboard where I talk to an AI agent that doesn’t just chat. It writes code, builds interactive pages, draws diagrams, pushes to GitHub, runs apps, and schedules work while I do something else. Seven minutes — here’s what that actually looks like.</p>
+    </div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s1">
+      <li>Open the Workbench dashboard; let the Today page sit on screen for 3–4 seconds</li>
+      <li>Point at the open items / scheduled checks visible on the page</li>
+      <li>Cut to the chat panel to start segment 2</li>
+    </ol>
+    <div class="tip"><b>On screen:</b> establish “one chat surface, real execution” visually — don’t say it twice, the close will.</div>
+  </div>
+</section>
+
+<section id="s2">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 2</span><span class="seg-time">0:25 – 1:35</span></div>
+    <h2>Interactive HTML artifact</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>First, a visualization. I’m not asking for a screenshot or a static chart — I’m asking for a live artifact. I give it a topic and real data, and it renders a working page I can scroll, filter, and open in my own browser. This is running right now, not a mockup.</p>
+    </div>
+    <h3>Prompt to paste</h3>
+    <div class="prompt" data-copy><button class="copybtn">Copy</button>Create an interactive HTML artifact: a dark-mode dashboard of my homelab services with working filters — I’ll edit the exact scope when I run it.</div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s2">
+      <li>Paste the prompt in chat; let the agent work (speed-ramp the edit if needed)</li>
+      <li>Open the rendered canvas artifact when it appears</li>
+      <li>Scroll it, interact with a filter or tab — prove it’s live</li>
+      <li>One line: “Same chat, no deploy step, no framework setup.”</li>
+    </ol>
+    <div class="tip"><b>Pitfall:</b> don’t leave generation dead air — talk over it or speed-ramp. Keep this segment under 70 seconds.</div>
+  </div>
+</section>
+
+<section id="s3">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 3</span><span class="seg-time">1:35 – 2:35</span></div>
+    <h2>Diagrams — same chat, different medium</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>Next medium. I asked for an architecture diagram of my homelab and got a clean visual board — pan, zoom, editable. Or I can ask for Mermaid and get a text-first diagram that lives in a repo. Either way: drawn by the agent, from my actual infrastructure, not stock clip-art.</p>
+    </div>
+    <h3>Prompt to paste</h3>
+    <div class="prompt" data-copy><button class="copybtn">Copy</button>Draw my homelab architecture: Nginx Proxy Manager in front, Coolify on the worker node, the AIMonster host running Workbench, and the NAS. Excalidraw style.</div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s3">
+      <li>Paste the diagram prompt; open the Excalidraw board when it lands</li>
+      <li>Zoom into one labeled component; pan across the whole board once</li>
+      <li>Optionally drag one node to show it’s editable, not an image</li>
+    </ol>
+  </div>
+</section>
+
+<section id="s4">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 4</span><span class="seg-time">2:35 – 4:05</span></div>
+    <h2>Real code, real GitHub</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>Now actual work. I’ve registered a project pointing at a private repo. I ask the agent to make a small change, it shows me the diff, and on my go-ahead it commits and pushes. The agent works in its own workspace; I stay in control of what ships. That last step — the push you can see on GitHub — is the proof.</p>
+    </div>
+    <h3>Prompt to paste</h3>
+    <div class="prompt" data-copy><button class="copybtn">Copy</button>In the [project] repo: make a small, safe change (e.g. update the README demo section), show me the diff, then commit and push once I confirm.</div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s4">
+      <li>Open the project workspace; paste the prompt</li>
+      <li>Show the diff in the file view — point at 2–3 changed lines</li>
+      <li>Approve the commit; show the git output</li>
+      <li>Cut to github.com in a second tab: the new commit, by the agent’s identity</li>
+    </ol>
+    <div class="tip"><b>Trust beat:</b> the GitHub commit landing on screen is the single most convincing shot in this video. Don’t rush it.</div>
+  </div>
+</section>
+
+<section id="s5">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 5</span><span class="seg-time">4:05 – 5:05</span></div>
+    <h2>It runs apps, not just writes them</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>The agent can execute, not just edit. I asked it to start an app preview; it booted the code in a managed environment and handed me a direct URL. I opened that URL in my own browser — there’s the running app. Frontend, backend, the whole loop, from one conversation.</p>
+    </div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s5">
+      <li>Show the agent’s reply containing the preview URL</li>
+      <li>Open the URL in the browser (or cut to a pre-opened tab)</li>
+      <li>Click through one real interaction in the running app</li>
+      <li>One line: “No server config on my side — the preview is managed.”</li>
+    </ol>
+    <div class="tip"><b>Pitfall:</b> never show the raw container IP; use the user-facing Workbench URL.</div>
+  </div>
+</section>
+
+<section id="s6">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 6</span><span class="seg-time">5:05 – 6:05</span></div>
+    <h2>Delegated background jobs</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>Bigger tasks shouldn’t block the chat. I delegate to background workers on a job board — each worker gets its own workspace, a plan, logs, and a report. I check progress, review the diff when it finishes, and integrate. Parallel work, single control plane.</p>
+    </div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s6">
+      <li>Open the Jobs board; show one job with its status</li>
+      <li>Open its plan or logs briefly — show there’s a real trail</li>
+      <li>Point at the artifacts/report area of a finished job</li>
+    </ol>
+  </div>
+</section>
+
+<section id="s7">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 7</span><span class="seg-time">6:05 – 7:00</span></div>
+    <h2>The assistant that remembers</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>Last piece: it keeps working when I’m not here. Scheduled checks run on my schedule — inbox triage, open items, a daily briefing that lands on the Today page. I asked once; it watches on its own. That’s the difference between a chatbot and an assistant.</p>
+    </div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s7">
+      <li>Back to the Today dashboard; show the briefing content</li>
+      <li>Show one scheduled job / reminder entry</li>
+      <li>One line: “Set it up once, it runs forever.”</li>
+    </ol>
+    <div class="tip"><b>Privacy:</b> blur or skip any personal email content in this segment.</div>
+  </div>
+</section>
+
+<section id="s8">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Segment 8</span><span class="seg-time">7:00 – 7:30</span></div>
+    <h2>Close + CTA</h2>
+    <h3>Say</h3>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>That’s AI Workbench: one chat surface, real execution, verifiable results. Repo and write-up are linked below. If you run a homelab or ship side projects, this is the kind of assistant that earns its keep. Link in the comments.</p>
+    </div>
+    <h3>Do</h3>
+    <ol class="actions" data-store="s8">
+      <li>Cut back to the dashboard overview for the outro shot</li>
+      <li>End on a still frame good enough to use as the video thumbnail</li>
+    </ol>
+  </div>
+</section>
+
+<section id="linkedin">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Draft</span></div>
+    <h2>LinkedIn write-up (short, ~120 words)</h2>
+    <div class="say" data-copy><button class="copybtn">Copy</button>
+      <p>I gave an AI agent real work for a week: it built interactive dashboards, drew my homelab architecture, pushed commits to my private repos, ran apps from a chat prompt, and scheduled its own check-ins.</p>
+      <p>The demo above is seven minutes of it actually doing those things — not a feature list, the real artifacts.</p>
+      <p>What I learned:<br>— The proof is the artifact: a rendered page, a pushed commit, a live URL.<br>— Delegation beats typing: I review diffs, it does the labor.<br>— Memory and scheduling are what turn a chatbot into an assistant.</p>
+      <p>Full write-up and repo: [link]</p>
+    </div>
+    <div class="tip"><b>Format note:</b> post as native video (not a link post) — LinkedIn suppresses external-link posts. Put the GitHub link in the first comment.</div>
+  </div>
+</section>
+
+<section id="github">
+  <div class="card">
+    <div class="seg-head"><span class="seg-tag">Draft</span></div>
+    <h2>GitHub README (short)</h2>
+    <div class="prompt" data-copy><button class="copybtn">Copy</button># AI Workbench Demo
+
+Seven-minute video demo of AI Workbench + the Hermes agent doing real work:
+interactive HTML artifacts, architecture diagrams, git commits to private
+repos, live app previews, delegated background jobs, and scheduled
+personal-assistant check-ins.
+
+[demo.gif or video link]
+
+## What's shown
+| Beat | Capability |
+|---|---|
+| 0:25 | Interactive HTML artifact from a chat prompt |
+| 1:35 | Excalidraw / Mermaid architecture diagrams |
+| 2:35 | Code change, diff review, commit + push |
+| 4:05 | Managed app preview with a direct URL |
+| 5:05 | Background worker jobs on a job board |
+| 6:05 | Scheduled checks and the Today dashboard |
+
+## Notes
+- All artifacts are real, generated live on camera.
+- No secrets, no staging data.</div>
+    <div class="tip"><b>Tip:</b> export a 15–30s looping GIF of the strongest beat (the GitHub push landing) and use it as the README hero — it loads everywhere.</div>
+  </div>
+</section>
+
+<footer>Checkboxes persist in this browser. Scroll as you record — each yellow block is meant to be read aloud.</footer>
+</main>
+
+<script>
+(function(){
+  // progress bar
+  var prog=document.getElementById('progress');
+  function upd(){
+    var h=document.documentElement;
+    var max=h.scrollHeight-h.clientHeight;
+    prog.style.width=(max>0?(h.scrollTop/max)*100:0)+'%';
+  }
+  document.addEventListener('scroll',upd,{passive:true}); upd();
+
+  // active chip
+  var links=[].slice.call(document.querySelectorAll('#nav a'));
+  var secs=links.map(function(a){return document.querySelector(a.getAttribute('href'));});
+  var obs=new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.isIntersecting){
+        links.forEach(function(a){a.classList.toggle('active', a.getAttribute('href')==='#'+e.target.id);});
+      }
+    });
+  },{rootMargin:'-30% 0px -60% 0px'});
+  secs.forEach(function(s){if(s)obs.observe(s);});
+
+  // copy buttons
+  document.querySelectorAll('[data-copy]').forEach(function(box){
+    var btn=box.querySelector('.copybtn'); if(!btn) return;
+    btn.addEventListener('click',function(){
+      var clone=box.cloneNode(true);
+      var b=clone.querySelector('.copybtn'); if(b)b.remove();
+      var text=clone.innerText.trim();
+      function done(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy';},1500);}
+      if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,function(){fallback(text,done);});}
+      else fallback(text,done);
+    });
+  });
+  function fallback(text,done){
+    var ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
+    ta.select(); try{document.execCommand('copy');done();}catch(e){} document.body.removeChild(ta);
+  }
+
+  // checklist persistence
+  document.querySelectorAll('ol.actions[data-store]').forEach(function(list){
+    var key='wb-demo-'+list.getAttribute('data-store');
+    var saved={}; try{saved=JSON.parse(localStorage.getItem(key)||'{}');}catch(e){}
+    var items=[].slice.call(list.children);
+    items.forEach(function(li,i){
+      if(saved[i])li.classList.add('done');
+      li.style.cursor='pointer';
+      li.addEventListener('click',function(){
+        li.classList.toggle('done');
+        saved[i]=li.classList.contains('done');
+        try{localStorage.setItem(key,JSON.stringify(saved));}catch(e){}
+      });
+    });
+  });
+})();
+</script>
+</body>
+</html>

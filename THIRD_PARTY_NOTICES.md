@@ -71,6 +71,7 @@ The CSS's Inter/system-font names are fallback preferences, not evidence that th
 | Herdr | Apache-2.0, pinned 0.9.5 | Agent image preserves the tagged root LICENSE. Audit the exact binary's embedded/native dependencies and notices before publishing; this addition does not complete the pending release review. |
 | uv 0.11.16 | MIT OR Apache-2.0, copyright 2025 Astral Software Inc. | MIT alternative selected for uv itself; do not treat the copied binary's embedded dependencies as covered by that alone. The extra MIT notice below accompanies the binary-only copy. |
 | PyYAML 6.0.3 | MIT | Retain Ingy dot Net / Kirill Simonov notices and inspect any bundled LibYAML/native component. |
+| websockets 16.0 (companion), 15.0.1 (optional speech images) | BSD-3-Clause | Retain the license and copyright notices installed in the package metadata. |
 | Node.js | MIT plus bundled third-party notices | Preserve Node's complete notice bundle, not just the project MIT heading. |
 | Caddy | Apache-2.0 | Preserve license/NOTICE material and inspect bundled Go modules for the exact build. |
 | Docker/Moby/DinD | Core code Apache-2.0; aggregate image has additional licenses | Preserve Docker/containerd/runc/BuildKit and distribution notices; audit exact installed components. Docker Desktop is not what the sandbox image redistributes. |

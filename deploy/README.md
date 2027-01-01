@@ -204,7 +204,18 @@ reapply both after updating.
 
 ## Optional voice chat
 
-The dashboard can use separate STT and TTS services. Set only `SPEECH_STT_URL` and `SPEECH_TTS_URL` in the companion agent's Portainer environment (or private deployment environment), for example `http://192.0.2.20:8081` and `http://192.0.2.20:8082` (documentation addresses; replace with your service host). These are base URLs, not paths to `/openapi.json`. The deployed agent container must be able to reach those addresses; a repository checkout on the speech host does not configure or prove connectivity from the companion container.
+The dashboard can use separate STT and TTS services. Set `SPEECH_STT_URL` and `SPEECH_TTS_URL` in the companion agent's Portainer environment (or private deployment environment), for example `http://192.0.2.20:8081` and `http://192.0.2.20:8082` (documentation addresses; replace with your service host). These are base URLs, not paths to `/openapi.json`. The deployed agent container must be able to reach those addresses; a repository checkout on the speech host does not configure or prove connectivity from the companion container.
+
+**Live conversation:** update both web and agent images. The agent image includes `websockets==16.0`; install this in the companion Python environment for a non-container installation. Keep the original Host and WebSocket Upgrade headers through proxies. Default `SPEECH_NATIVE_STREAMING=0` uses WebSockets from the browser and adapts the existing HTTP wrappers. Each preview is a new recognition pass and playback depends on when the wrapper starts returning WAV.
+
+For native upstream sockets, build these extensions **on the host with the original local images**, from the repository root:
+
+```sh
+docker build --build-arg BASE_IMAGE=speech-stt:0.1.0 -t speech-stt:0.1.0-live deploy/speech
+docker build --build-arg BASE_IMAGE=speech-tts:0.1.0 -t speech-tts:0.1.0-live deploy/speech
+```
+
+Change only the two speech image tags in the speech stack, retaining secret mounts, models, environment and ports. Use local images without re-pulling. Verify both `/health` endpoints show loaded models and Talk still works. Then set `SPEECH_NATIVE_STREAMING=1` in the **agent** environment and redeploy it. Test Live with a short question, interrupt mid-reply, and check that End live releases the mic. Roll back by setting the flag to `0` first, then restoring the original tags. Whisper re-decodes an audio window for previews; Kokoro streams generator output per phrase, not individual model tokens.
 
 Provision the `speech:stt` and `speech:tts` bearer tokens in **Agent Workbench → Speech services → Settings** or directly through the companion's existing write-only secret configuration. They are stored in `/opt/data/spatial-workbench/settings.json` inside this installation's Hermes data volume with mode `0600` and are never returned to the browser. Do not add token values to `.env`, commit them, or paste them into chat. The repository and `.env.example` intentionally contain no speech tokens. URL overrides are instance-wide; **Use deployment URLs** returns to the stack variables.
 

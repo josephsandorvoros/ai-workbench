@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { textForSpeech } from "./speech.ts";
+import { phrases, SpeechGate } from "./liveSpeech.ts";
+
+test("live speech emits complete phrases without leaking unfinished code or repeating the tail", () => {
+  const prefix = "Hello! Here is code:\n```ts\nhidden();\n";
+  assert.deepEqual(phrases(prefix, false), ["Hello!", "Here is code:"]);
+  const complete = prefix + "```\n[Done](https://example.org) now";
+  assert.deepEqual(phrases(complete, true), ["Hello!", "Here is code:", "Done now"]);
+});
+
+test("live gate tolerates brief noise and pauses and needs stronger voice during playback", () => {
+  const gate = new SpeechGate();
+  const silence = new Int16Array(512);
+  const voice = new Int16Array(512).fill(550);
+  for (let i = 0; i < 10; i++) assert.equal(gate.step(voice, true), "idle");
+  for (let i = 0; i < 3; i++) assert.equal(gate.step(voice, false), "idle");
+  assert.equal(gate.step(voice, false), "start");
+  for (let i = 0; i < 12; i++) assert.equal(gate.step(silence, false), "audio");
+  gate.step(voice, false);
+  for (let i = 0; i < 16; i++) assert.equal(gate.step(silence, false), "audio");
+  assert.equal(gate.step(silence, false), "end");
+});
 import { browserSpeechChunks, startBrowserDictation, type BrowserRecognition, type BrowserRecognitionResult } from "./browserSpeech.ts";
 
 function recognitionStub(): BrowserRecognition & { starts: number; stops: number; aborts: number } {

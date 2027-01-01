@@ -42,6 +42,7 @@ export default defineConfig({
       clientPort: Number.isFinite(hmrClientPort) ? hmrClientPort : undefined,
     },
     proxy: {
+      "/api/speech/live/": { target: compatApiTarget, ws: true },
       "/api": {
         target: compatApiTarget,
         changeOrigin: true,

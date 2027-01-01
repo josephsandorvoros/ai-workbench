@@ -80,6 +80,8 @@ COPY hermes_runtime.py /opt/workbench/hermes_runtime.py
 COPY --chmod=0755 deploy/agent/hermes /opt/workbench/bin/hermes
 COPY free_models.py /opt/workbench/free_models.py
 COPY speech_services.py /opt/workbench/speech_services.py
+COPY live_speech.py /opt/workbench/live_speech.py
+RUN uv pip install --target /opt/workbench websockets==16.0
 COPY --chmod=0755 deploy/agent/workbench_mcp.py /opt/workbench/workbench_mcp.py
 COPY --chmod=0755 deploy/agent/bootstrap.py /opt/workbench/bootstrap.py
 COPY --chmod=0755 deploy/agent/sandbox_reaper.py /opt/workbench/sandbox_reaper.py

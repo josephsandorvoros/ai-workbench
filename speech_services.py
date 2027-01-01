@@ -173,13 +173,17 @@ def list_voices(base_url, token):
     }
 
 
-def synthesize(text, voice, speed, base_url, token):
+def validate_phrase(text, voice):
     if not isinstance(text, str) or not text.strip():
         raise SpeechServiceError("Speech text is required", 400)
     if len(text) > MAX_TTS_TEXT_CHARS:
         raise SpeechServiceError("Speech text exceeds the 4,000 character limit", 413)
     if not isinstance(voice, str) or not _VOICE_ID.fullmatch(voice):
         raise SpeechServiceError("Select a valid speech voice", 400)
+
+
+def synthesize(text, voice, speed, base_url, token, *, stream_wav=None):
+    validate_phrase(text, voice)
     if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not 0.5 <= speed <= 2.0:
         raise SpeechServiceError("Speech speed must be between 0.5 and 2.0", 400)
     base_url = _validate_base_url(base_url)
@@ -204,6 +208,8 @@ def synthesize(text, voice, speed, base_url, token):
                 raise SpeechServiceError(
                     f"Speech service returned {response_type or 'an unknown content type'}, not WAV audio; its OpenAPI schema advertises JSON"
                 )
+            if stream_wav is not None:
+                return stream_wav(response)
             audio = _read_limited(response, MAX_SPEECH_RESPONSE_BYTES)
     finally:
         _TTS_SLOT.release()

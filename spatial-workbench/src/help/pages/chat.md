@@ -61,6 +61,10 @@ The context meter uses native Hermes occupancy when reported, with a labeled est
 
 ## Mobile chat and voice
 
+**Live · auto-send** starts hands-free chat. On mobile, open **Voice settings** to find it. Finish any draft first. Live always uses the configured server services and speaks responses, independent of the Talk engine and Speak replies checkbox. Speech is sent without review and can trigger agent actions. Use it in a quiet room with headphones.
+
+Pause to send, talk over the reply to interrupt, or select **End live** to stop. The preview shows recent speech, not necessarily the whole turn. The delay shown measures from detected end of turn to scheduled first audio, excluding silence detection. Leaving the page or switching chats releases the microphone.
+
 On phones the Workbench shows only chat. Use **New chat**, **Load chat**, the model picker, attachments, and the composer without the desktop tool rail or canvas. Open a desktop-sized screen for projects, Source Control, monitoring, and administration.
 
 Open **Voice settings** beside Talk. The **Speech** selector defaults to **Browser** on mobile and **Speech service** on desktop:

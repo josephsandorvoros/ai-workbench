@@ -14,7 +14,7 @@ after(async () => {
   await server?.close();
 });
 
-async function fixture(t, query = "", options = {}) {
+async function fixture(t, query = "", options = {}, setup) {
   const page = await browser.newPage(options);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -96,11 +96,69 @@ async function fixture(t, query = "", options = {}) {
       default: return route.fulfill({ status: 503, json: { error: "Not configured" } });
     }
   });
+  await setup?.(page);
   await page.goto(origin + "/" + query, { waitUntil: "networkidle" });
   return { page, state };
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+test("live conversation sends speech, streams before completion and interrupts on new speech", async (t) => {
+  let frames = 0, interrupted = false, batches = 0;
+  const spoken = [];
+  const { page } = await fixture(t, "", {}, async browserPage => {
+    await browserPage.routeWebSocket(/\/api\/speech\/live\/stt$/, socket => socket.onMessage(data => {
+      if (typeof data !== "string") frames++;
+      else socket.send(JSON.stringify({ type: data, text: "Hello Hermes" }));
+    }));
+    await browserPage.routeWebSocket(/\/api\/speech\/live\/tts$/, socket => socket.onMessage(data => {
+      spoken.push(JSON.parse(data).text);
+      socket.send(JSON.stringify({ rate: 24000 }));
+      for (let i = 0; i < 40; i++) socket.send(Buffer.alloc(2400));
+      socket.send("done");
+    }));
+  });
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext();
+      const out = ctx.createMediaStreamDestination();
+      window.micTrack = out.stream.getAudioTracks()[0];
+      window.talk = () => {
+        const osc = ctx.createOscillator();
+        osc.connect(out);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+      };
+      return out.stream;
+    };
+  });
+  await page.route("**/api/settings", route => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/hermes/chat/prompt", route => route.fulfill({ json: { ok: true, cursor: 0 } }));
+  await page.route("**/api/hermes/chat/interrupt", route => {
+    interrupted = true;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/hermes/chat/events?*", async route => {
+    if (new URL(route.request().url()).searchParams.get("wait") === "0") {
+      return route.fulfill({ json: { ok: true, closed: true, cursor: 0, events: [] } });
+    }
+    if (batches++) await page.waitForRequest("**/api/hermes/chat/interrupt");
+    return route.fulfill({ json: { ok: true, cursor: batches, events: [
+      batches === 1 ? { seq: 1, type: "message.delta", payload: { text: "Hi there! More" } }
+        : { seq: 2, type: "message.complete", payload: { status: "interrupted" } },
+    ] } });
+  });
+  await button(page, "Live · auto-send").click();
+  await page.getByText(/Listening · Auto-send/).waitFor();
+  await page.evaluate(() => window.talk());
+  await page.getByText(/Speaking · Interrupt/).waitFor();
+  assert.ok(frames > 12);
+  assert.deepEqual(spoken, ["Hi there!"]);
+  await page.evaluate(() => window.talk());
+  await button(page, "Stop agent").waitFor({ state: "hidden" });
+  assert.ok(interrupted);
+  await button(page, "End live").click();
+  assert.equal(await page.evaluate(() => window.micTrack.readyState), "ended");
+});
 test("Projects tracks local changes and opens the matching repository", async (t) => {
   const { page, state } = await fixture(t, "?tab=project", { viewport: { width: 1600, height: 900 } });
   state.changes = [{ path: "result.png", status: " M", staged: false, unstaged: true }];
